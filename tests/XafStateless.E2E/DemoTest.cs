@@ -129,29 +129,22 @@ public abstract class DemoTest : PageTest
         await Expect(Popup(p)).ToBeVisibleAsync();
     }
 
-    /// <summary>Run a choice action: one item runs on click, several drop down.</summary>
-    /// <summary>Run a choice action. Decide and Transition always open their menu (ShowItemsOnClick): wait for the item,
-    /// never guess. Start workflow runs its only item on click, or drops down when there are several.</summary>
+    /// <summary>Run a choice action. Start workflow, Decide and Transition always open their menu (ShowItemsOnClick): wait for
+    /// the item, never guess.</summary>
     protected async Task Choose(IPage p, string action, string item)
     {
         await Button(p, action).ClickAsync();
         var choice = p.Locator(".dxbl-dropdown:visible, .dxbl-popup:visible, [role=menu]:visible").GetByText(item, new() { Exact = true }).Last;
-        if (action is "Decide" or "Transition")
+        // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
+        // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
+        // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
+        try
         {
-            // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
-            // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
-            // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
-            try
-            {
-                await choice.WaitForAsync();
-                await p.WaitForTimeoutAsync(300);
-                await choice.ClickAsync();
-            }
-            catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
-            return;
+            await choice.WaitForAsync();
+            await p.WaitForTimeoutAsync(300);
+            await choice.ClickAsync();
         }
-        try { await choice.ClickAsync(new() { Timeout = 3000 }); }
-        catch (TimeoutException) { }   // single item: the click already ran it
+        catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
     }
 
     protected async Task Decide(IPage p, string outcome)

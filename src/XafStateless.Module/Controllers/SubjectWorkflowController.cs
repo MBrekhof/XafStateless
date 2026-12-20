@@ -21,7 +21,8 @@ public sealed class SubjectWorkflowController : ViewController<DetailView>
     {
         TargetObjectType = typeof(IWorkflowSubject);
         start = new SingleChoiceAction(this, StartId, PredefinedCategory.Edit)
-        { Caption = "Start workflow", ItemType = SingleChoiceActionItemType.ItemIsOperation };
+        // ShowItemsOnClick: without it a click runs the first workflow by name, and a start cannot be taken back (CARD-3658).
+        { Caption = "Start workflow", ItemType = SingleChoiceActionItemType.ItemIsOperation, ShowItemsOnClick = true };
         start.Execute += (_, e) => Run(c => runtime!.Start(c, SubjectType, Subject!.ID, (string)e.SelectedChoiceActionItem.Data));
         transition = new SingleChoiceAction(this, TransitionId, PredefinedCategory.Edit)
         { Caption = "Transition", ItemType = SingleChoiceActionItemType.ItemIsOperation, ShowItemsOnClick = true };
