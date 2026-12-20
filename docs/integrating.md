@@ -4,8 +4,8 @@ This guide covers adding XafStateless to an existing XAF Blazor application on E
 (`demo/`) does, and the file that does it is named at each step. When in doubt, copy the demo.
 
 The host needs:
-- DevExpress XAF **26.1.6** (Blazor, EF Core, Security with `PermissionPolicyRole` roles);
-- EF Core **10.0.10** on **SQL Server**;
+- DevExpress XAF **26.2.3** (Blazor, EF Core, Security with `PermissionPolicyRole` roles);
+- EF Core **10.0.16** on **SQL Server**;
 - .NET 10.
 
 ## 1. References
@@ -16,10 +16,10 @@ The host needs:
 | The Blazor server project | `XafStateless.Blazor` (brings the Module in) |
 
 The packages are on the private GitHub Packages feed `https://nuget.pkg.github.com/MBrekhof/index.json` (add it to the
-host's `nuget.config` with a token that can read packages). They accept DevExpress 26.1.6 (0.5.0 on; 0.4.x accepted 26.1.4) and any later 26.1 patch, never
-26.2. The Module references EF Core InMemory, Proxies and Relational 10.0.10 on purpose: DevExpress's EF Core package
-only asks for 8.0.28 or higher, and these keep the host's whole EF Core family on 10.0.10. This repository's demo and
-tests use `ProjectReference`s to the same projects.
+host's `nuget.config` with a token that can read packages). Versions after 0.6.0 accept DevExpress
+26.2.3 and any later 26.2 patch, nothing else; a host on 26.1 stays on 0.6.0 (26.1.6 and later 26.1 patches). DevExpress
+26.2 itself asks for EF Core 10.0.16 and Roslyn 5.6.0, and EF Core's SQL Server provider for Microsoft.Data.SqlClient
+6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
 
 **Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
 package (or moving to a new version) run the host once with its database update switch (XAF's
@@ -492,8 +492,8 @@ member that is itself a reference is followed. `space` must be the recipient's E
 strategy (not a non-persistent or composite space, not a non-secured space with a strategy): anything else masks every
 placeholder, as does a notification deleted since it was loaded.
 
-Checks judge the records as they are now: with `PreFetchReferenceProperties()`, a reference reassigned since to a record
-the recipient may not read can mask the old value even if they could read that one (it never shows a hidden value). A
+Checks judge the records the notice named, as they are now, not what the subject refers to since: a reference reassigned
+to a record the recipient may not read still shows the old one if they may read that. A
 role notification is rendered once per user of the role, never once per row: a text rendered for one user may hold what
 another may not read. `security: null` fills everything in a non-secured space (for a log, never for mail) and masks
 everything in a secured one. A row written by 0.4.x (no snapshot) is filled from the subject as it is at render time; a

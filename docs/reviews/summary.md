@@ -1,0 +1,5 @@
+# Review summary
+
+| Card | Rounds | Findings (B/S/A) | Taken / rejected | Wall time | Tokens | Blind round found anything | Most valuable catch |
+|---|---|---|---|---|---|---|---|
+| CARD-3652 (DX-262, DevExpress 26.2.3) | 1 implementation (Mistral Vibe) | 0/0/1 | 0 / 0 (1 accepted risk) | 5.8 min | 2,074,664 | no blind round | A role that reads instances but not definitions now sees locked editors enabled; the save is still refused |

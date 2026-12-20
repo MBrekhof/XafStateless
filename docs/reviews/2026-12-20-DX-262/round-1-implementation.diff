@@ -1,0 +1,239 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 52b0356..f1a4783 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -6,9 +6,9 @@
+     <LangVersion>latest</LangVersion>
+   </PropertyGroup>
+   <PropertyGroup>
+-    <!-- The packages accept DevExpress 26.1.6 (what the demo and the first host pin) and any later 26.1 patch, and refuse
+-         26.2, whose assemblies must never be mixed with 26.1. Move it together with the demo's pinned version. -->
+-    <DevExpressPackageRange>[26.1.6,26.2)</DevExpressPackageRange>
++    <!-- The packages accept DevExpress 26.2.3 (what the demo pins) and any later 26.2 patch, and refuse
++         26.1 and 26.3, whose assemblies must never be mixed with 26.2. Move it together with the demo's pinned version. -->
++    <DevExpressPackageRange>[26.2.3,26.3)</DevExpressPackageRange>
+   </PropertyGroup>
+   <PropertyGroup>
+     <!-- Only Engine, Module and Blazor are packages; they set IsPackable. PackageVersion, not Version: the assembly
+diff --git a/README.md b/README.md
+index 0a976db..7e02ff4 100644
+--- a/README.md
++++ b/README.md
+@@ -95,7 +95,7 @@ Host trial: the module was added to a second XAF host (its own job framework, Ha
+ 
+ ## How to run
+ 
+-Requirements: Windows, the .NET 10 SDK, SQL Server LocalDB (`(localdb)\mssqllocaldb`), and DevExpress 26.1.6 packages
++Requirements: Windows, the .NET 10 SDK, SQL Server LocalDB (`(localdb)\mssqllocaldb`), and DevExpress 26.2.3 packages
+ on the NuGet feed.
+ 
+ From the repository root, in PowerShell:
+diff --git a/demo/XafStateless.Demo.Blazor.Server/XafStateless.Demo.Blazor.Server.csproj b/demo/XafStateless.Demo.Blazor.Server/XafStateless.Demo.Blazor.Server.csproj
+index faad2f0..80bf65b 100644
+--- a/demo/XafStateless.Demo.Blazor.Server/XafStateless.Demo.Blazor.Server.csproj
++++ b/demo/XafStateless.Demo.Blazor.Server/XafStateless.Demo.Blazor.Server.csproj
+@@ -17,11 +17,11 @@
+     </Content>
+   </ItemGroup>
+   <ItemGroup>
+-    <PackageReference Include="DevExpress.Drawing.Skia" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.Blazor" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.CodeAnalysis" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.Validation.Blazor" Version="26.1.6" />
+-    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.0.0">
++    <PackageReference Include="DevExpress.Drawing.Skia" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.Blazor" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.CodeAnalysis" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.Validation.Blazor" Version="26.2.3" />
++    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.6.0">
+       <ExcludeAssets>contentFiles</ExcludeAssets>
+     </PackageReference>
+     
+diff --git a/demo/XafStateless.Demo.Module/XafStateless.Demo.Module.csproj b/demo/XafStateless.Demo.Module/XafStateless.Demo.Module.csproj
+index 6484c49..b6d0d60 100644
+--- a/demo/XafStateless.Demo.Module/XafStateless.Demo.Module.csproj
++++ b/demo/XafStateless.Demo.Module/XafStateless.Demo.Module.csproj
+@@ -15,31 +15,30 @@
+     <EmbeddedResource Include="Model.DesignedDiffs.xafml" />
+   </ItemGroup>
+   <ItemGroup>
+-    <PackageReference Include="DevExpress.ExpressApp" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.CodeAnalysis" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.ConditionalAppearance" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.EFCore" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.Security" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.ExpressApp.Validation" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.Persistent.Base" Version="26.1.6" />
+-    <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.1.6" />
++    <PackageReference Include="DevExpress.ExpressApp" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.CodeAnalysis" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.ConditionalAppearance" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.EFCore" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.Security" Version="26.2.3" />
++    <PackageReference Include="DevExpress.ExpressApp.Validation" Version="26.2.3" />
++    <PackageReference Include="DevExpress.Persistent.Base" Version="26.2.3" />
++    <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="26.2.3" />
+     <PackageReference Include="Azure.Identity" Version="1.17.1" />
+-    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.2" />
++    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.18.0" />
+-    <PackageReference Include="Microsoft.CodeAnalysis.Common" Version="5.0.0" />
+-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.0.0" />
+-    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.0.0">
++    <PackageReference Include="Microsoft.CodeAnalysis.Common" Version="5.6.0" />
++    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
++    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0" />
++    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.6.0">
+       <ExcludeAssets>contentFiles</ExcludeAssets>
+     </PackageReference>
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.10" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.10" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.10" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10" >
++    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.16" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" >
+       <PrivateAssets>none</PrivateAssets>
+       <IncludeAssets>all</IncludeAssets>
+     </PackageReference>
+-    <PackageReference Include="System.Security.Cryptography.Xml" Version="9.0.18" NoWarn="NU1510" />
+     
+   </ItemGroup>
+   <ItemGroup>
+diff --git a/docs/integrating.md b/docs/integrating.md
+index 7b2cced..6433c0b 100644
+--- a/docs/integrating.md
++++ b/docs/integrating.md
+@@ -4,8 +4,8 @@ This guide covers adding XafStateless to an existing XAF Blazor application on E
+ (`demo/`) does, and the file that does it is named at each step. When in doubt, copy the demo.
+ 
+ The host needs:
+-- DevExpress XAF **26.1.6** (Blazor, EF Core, Security with `PermissionPolicyRole` roles);
+-- EF Core **10.0.10** on **SQL Server**;
++- DevExpress XAF **26.2.3** (Blazor, EF Core, Security with `PermissionPolicyRole` roles);
++- EF Core **10.0.16** on **SQL Server**;
+ - .NET 10.
+ 
+ ## 1. References
+@@ -16,10 +16,10 @@ The host needs:
+ | The Blazor server project | `XafStateless.Blazor` (brings the Module in) |
+ 
+ The packages are on the private GitHub Packages feed `https://nuget.pkg.github.com/MBrekhof/index.json` (add it to the
+-host's `nuget.config` with a token that can read packages). They accept DevExpress 26.1.6 (0.5.0 on; 0.4.x accepted 26.1.4) and any later 26.1 patch, never
+-26.2. The Module references EF Core InMemory, Proxies and Relational 10.0.10 on purpose: DevExpress's EF Core package
+-only asks for 8.0.28 or higher, and these keep the host's whole EF Core family on 10.0.10. This repository's demo and
+-tests use `ProjectReference`s to the same projects.
++host's `nuget.config` with a token that can read packages). Versions after 0.6.0 accept DevExpress
++26.2.3 and any later 26.2 patch, nothing else; a host on 26.1 stays on 0.6.0 (26.1.6 and later 26.1 patches). DevExpress
++26.2 itself asks for EF Core 10.0.16 and Roslyn 5.6.0, and EF Core's SQL Server provider for Microsoft.Data.SqlClient
++6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
+ 
+ **Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
+ package (or moving to a new version) run the host once with its database update switch (XAF's
+@@ -492,8 +492,8 @@ member that is itself a reference is followed. `space` must be the recipient's E
+ strategy (not a non-persistent or composite space, not a non-secured space with a strategy): anything else masks every
+ placeholder, as does a notification deleted since it was loaded.
+ 
+-Checks judge the records as they are now: with `PreFetchReferenceProperties()`, a reference reassigned since to a record
+-the recipient may not read can mask the old value even if they could read that one (it never shows a hidden value). A
++Checks judge the records the notice named, as they are now, not what the subject refers to since: a reference reassigned
++to a record the recipient may not read still shows the old one if they may read that. A
+ role notification is rendered once per user of the role, never once per row: a text rendered for one user may hold what
+ another may not read. `security: null` fills everything in a non-secured space (for a log, never for mail) and masks
+ everything in a secured one. A row written by 0.4.x (no snapshot) is filled from the subject as it is at render time; a
+diff --git a/src/XafStateless.Module/XafStateless.Module.csproj b/src/XafStateless.Module/XafStateless.Module.csproj
+index 72ce63e..49e4dd0 100644
+--- a/src/XafStateless.Module/XafStateless.Module.csproj
++++ b/src/XafStateless.Module/XafStateless.Module.csproj
+@@ -11,15 +11,9 @@
+     <PackageReference Include="DevExpress.Persistent.BaseImpl.EFCore" Version="$(DevExpressPackageRange)" />
+     <PackageReference Include="DevExpress.ExpressApp.ConditionalAppearance" Version="$(DevExpressPackageRange)" />
+     <PackageReference Include="DevExpress.ExpressApp.Validation" Version="$(DevExpressPackageRange)" />
+-    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.2" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.10" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.10" />
+-    <!-- Kept on purpose: DevExpress.ExpressApp.EFCore depends on InMemory/Proxies/Design >= 8.0.28, so these direct
+-         references lift a consumer's whole EF Core family to 10.0.10 instead of leaving 8.0.28 next to EF Core 10. -->
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.10" />
+-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10">
+-      <PrivateAssets>all</PrivateAssets>
+-    </PackageReference>
++    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
++    <PackageReference Include="Microsoft.EntityFrameworkCore.Proxies" Version="10.0.16" />
+   </ItemGroup>
+ 
+   <ItemGroup>
+diff --git a/tests/XafStateless.Module.Tests/NotificationRenderTests.cs b/tests/XafStateless.Module.Tests/NotificationRenderTests.cs
+index b5606c7..a893584 100644
+--- a/tests/XafStateless.Module.Tests/NotificationRenderTests.cs
++++ b/tests/XafStateless.Module.Tests/NotificationRenderTests.cs
+@@ -48,6 +48,12 @@ public class NotificationRenderTests : IClassFixture<TestDb>
+             Role(os, "OneUser",r => r.AddObjectPermission<ApplicationUser>(SecurityOperations.Read, "[UserName] = 'someone-else'", SecurityPermissionState.Allow));
+             Role(os, "OtherTitles", null, "[Title] = 'Lamp'");
+             Role(os, "Nothing", null, subject: false);
++            Role(os, "Editor", r => r.AddTypePermission<PurchaseRequest>(SecurityOperations.ReadWriteAccess, SecurityPermissionState.Allow));
++            Role(os, "EditorNoBuyer", r =>
++            {
++                r.AddTypePermission<PurchaseRequest>(SecurityOperations.Write, SecurityPermissionState.Allow);
++                r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, nameof(PurchaseRequest.Buyer), null, SecurityPermissionState.Deny);
++            });
+             foreach (var name in new[] { "mail-buyer", "someone-else" })
+             {
+                 var b = os.CreateObject<ApplicationUser>();
+@@ -101,7 +107,7 @@ public class NotificationRenderTests : IClassFixture<TestDb>
+     {
+         var def = new WorkflowDef($"nr-{Guid.NewGuid():N}", 1, "draft",
+             [new("draft", "Draft", StateKind.Manual, OnEntry: [new(EffectKind.Notify, noBuyer ? "NoAmount" : "@Buyer", template), .. after]),
+-             new("done", "Done", StateKind.Final)],
++             new("done", "Done", StateKind.Final, Locked: ["Buyer"])],
+             [new("draft", "Finish", "done")]);
+         using var os = db.NewObjectSpace();
+         var d = DefinitionMapper.ToDraft(os, def, typeof(PurchaseRequest).FullName!);
+@@ -342,14 +348,39 @@ public class NotificationRenderTests : IClassFixture<TestDb>
+         Assert.Equal($"T=Desk A=12.00 B={M} U={M}", RenderFor(id, "OneUser", prefetch));
+     }
+ 
+-    /// <summary>A readable reference reassigned to a hidden one: shown without prefetch; with prefetch XAF judges the
+-    /// subject's member on its current (hidden) target and masks. Fails closed either way; documented in integrating.md.</summary>
+-    [Theory, InlineData(false, "someone-else"), InlineData(true, M)]
+-    public void A_readable_reference_reassigned_to_a_hidden_one(bool prefetch, string shown)
++    /// <summary>A readable reference reassigned to a hidden one: the notice named the readable record, so it shows. (Up to
++    /// DevExpress 26.1.6 a prefetch masked it: the hidden target was loaded; 26.2 detaches it.)</summary>
++    [Theory, InlineData(false), InlineData(true)]
++    public void A_readable_reference_reassigned_to_a_hidden_one_still_shows(bool prefetch)
+     {
+         var id = Notified(buyerId: someoneElse);
+         Change(id, pr => pr.Buyer = ((IObjectSpaceLink)pr).ObjectSpace.GetObjectByKey<ApplicationUser>(buyer));
+-        Assert.Equal($"T=Desk A=12.00 B={shown} U={shown}", RenderFor(id, "OneUser", prefetch));
++        Assert.Equal("T=Desk A=12.00 B=someone-else U=someone-else", RenderFor(id, "OneUser", prefetch));
++    }
++
++    /// <summary>References the user may not read (the buyer, the workflow instance) are blank in their space (DevExpress 26.2
++    /// detaches a prefetched one): saving another member neither trips the locks or the workflow link check, nor writes the
++    /// blanks to the row.</summary>
++    [Theory, InlineData("Editor", false), InlineData("Editor", true), InlineData("EditorNoBuyer", false), InlineData("EditorNoBuyer", true)]
++    public void Saving_a_request_keeps_the_references_its_editor_cannot_read(string user, bool prefetch)
++    {
++        var id = Notified();
++        Guid subject;
++        using (var os = db.NewObjectSpace()) subject = os.GetObjectByKey<WorkflowNotification>(id).Instance!.SubjectId;
++        var fired = rt.Fire(new WorkflowCaller("starter", _ => true, db.NewObjectSpace(), db.NewObjectSpace), typeof(PurchaseRequest), subject, "Finish");
++        Assert.True(fired.Ok, fired.Message);   // "done" locks Buyer
++        using (var provider = LogOn(user, out _, prefetch))
++        using (var secured = provider.CreateObjectSpace())
++        {
++            var pr = secured.GetObjectsQuery<PurchaseRequest>().Single(r => r.ID == subject);
++            Assert.Null(pr.Buyer);
++            Assert.Null(pr.Workflow);
++            pr.Title = "Chair";
++            secured.CommitChanges();
++        }
++        using var check = db.NewObjectSpace();
++        var saved = check.GetObjectByKey<PurchaseRequest>(subject);
++        Assert.Equal(("Chair", buyer, true), (saved.Title, saved.Buyer!.ID, saved.Workflow != null));
+     }
+ 
+     /// <summary>A calculated member's getter reads members no permission check names, so it is not snapshotted: it is filled

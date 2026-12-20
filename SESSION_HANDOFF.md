@@ -1,4 +1,26 @@
-# Session handoff — 2026-11-07
+# Session handoff — 2026-12-20
+
+## DevExpress 26.2.3 (CARD-3652, with CARD-3428)
+
+- Demo pins 26.2.3; `DevExpressPackageRange` is `[26.2.3,26.3)`. Pins raised to what that needs: EF Core 10.0.16, Roslyn
+  5.6.0, Microsoft.Data.SqlClient 6.1.8. The direct Crypto.Xml reference (demo) and the EF InMemory/Design references
+  (Module) are gone: DevExpress asks for 10.0.16 itself. No NuGet vulnerability warnings left. No source change in `src`
+  or `demo`.
+- **Not released; `PackageVersion` is still 0.6.0.** The next release needs its hosts on DevExpress 26.2 and Martin's go.
+  BPG is on 26.1.6 with 0.6.0: it upgrades first or stays on 0.6.0.
+- **Behaviour change:** 26.2 detaches and nulls a prefetched reference the user may not read. A notification whose named
+  buyer is readable still shows it after the request was reassigned to a hidden one (26.1.6 masked it with prefetch). New
+  test: a user who cannot read `Buyer` or `Workflow` saves another member, the locks stay quiet and both keys stay.
+- Tests: Engine 59, Module 344, designer journey E2E 3/3 (the diagram markup tests were not run). A database made by the
+  26.1.6 build updates with the 26.2.3 build. Screenshots compared with 26.1.6, light and Blazing Dark: new icon set, all
+  library icons present.
+- Review: Mistral Vibe 0/0/1 (`docs/reviews/2026-12-20-DX-262/`). New cards: CARD-3654 (the accepted finding: locked
+  editors look enabled without read on the definition; the save is still refused), CARD-3653 (Locked Members list cells
+  draw as white boxes; also on 26.1.6).
+- LocalDB still holds `XafStatelessE2E` and `XafStatelessE2E261` from this session: drop `XafStatelessE2E` before the next
+  E2E run.
+
+# Previous session — 2026-11-07
 
 ## 0.6.0 published (Martin's go, 2026-11-07)
 

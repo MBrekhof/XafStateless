@@ -6,9 +6,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <PropertyGroup>
-    <!-- The packages accept DevExpress 26.1.6 (what the demo and the first host pin) and any later 26.1 patch, and refuse
-         26.2, whose assemblies must never be mixed with 26.1. Move it together with the demo's pinned version. -->
-    <DevExpressPackageRange>[26.1.6,26.2)</DevExpressPackageRange>
+    <!-- The packages accept DevExpress 26.2.3 (what the demo pins) and any later 26.2 patch, and refuse
+         26.1 and 26.3, whose assemblies must never be mixed with 26.2. Move it together with the demo's pinned version. -->
+    <DevExpressPackageRange>[26.2.3,26.3)</DevExpressPackageRange>
   </PropertyGroup>
   <PropertyGroup>
     <!-- Only Engine, Module and Blazor are packages; they set IsPackable. PackageVersion, not Version: the assembly

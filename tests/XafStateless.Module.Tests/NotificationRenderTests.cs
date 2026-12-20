@@ -48,6 +48,12 @@ public class NotificationRenderTests : IClassFixture<TestDb>
             Role(os, "OneUser",r => r.AddObjectPermission<ApplicationUser>(SecurityOperations.Read, "[UserName] = 'someone-else'", SecurityPermissionState.Allow));
             Role(os, "OtherTitles", null, "[Title] = 'Lamp'");
             Role(os, "Nothing", null, subject: false);
+            Role(os, "Editor", r => r.AddTypePermission<PurchaseRequest>(SecurityOperations.ReadWriteAccess, SecurityPermissionState.Allow));
+            Role(os, "EditorNoBuyer", r =>
+            {
+                r.AddTypePermission<PurchaseRequest>(SecurityOperations.Write, SecurityPermissionState.Allow);
+                r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, nameof(PurchaseRequest.Buyer), null, SecurityPermissionState.Deny);
+            });
             foreach (var name in new[] { "mail-buyer", "someone-else" })
             {
                 var b = os.CreateObject<ApplicationUser>();
@@ -101,7 +107,7 @@ public class NotificationRenderTests : IClassFixture<TestDb>
     {
         var def = new WorkflowDef($"nr-{Guid.NewGuid():N}", 1, "draft",
             [new("draft", "Draft", StateKind.Manual, OnEntry: [new(EffectKind.Notify, noBuyer ? "NoAmount" : "@Buyer", template), .. after]),
-             new("done", "Done", StateKind.Final)],
+             new("done", "Done", StateKind.Final, Locked: ["Buyer"])],
             [new("draft", "Finish", "done")]);
         using var os = db.NewObjectSpace();
         var d = DefinitionMapper.ToDraft(os, def, typeof(PurchaseRequest).FullName!);
@@ -342,14 +348,39 @@ public class NotificationRenderTests : IClassFixture<TestDb>
         Assert.Equal($"T=Desk A=12.00 B={M} U={M}", RenderFor(id, "OneUser", prefetch));
     }
 
-    /// <summary>A readable reference reassigned to a hidden one: shown without prefetch; with prefetch XAF judges the
-    /// subject's member on its current (hidden) target and masks. Fails closed either way; documented in integrating.md.</summary>
-    [Theory, InlineData(false, "someone-else"), InlineData(true, M)]
-    public void A_readable_reference_reassigned_to_a_hidden_one(bool prefetch, string shown)
+    /// <summary>A readable reference reassigned to a hidden one: the notice named the readable record, so it shows. (Up to
+    /// DevExpress 26.1.6 a prefetch masked it: the hidden target was loaded; 26.2 detaches it.)</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public void A_readable_reference_reassigned_to_a_hidden_one_still_shows(bool prefetch)
     {
         var id = Notified(buyerId: someoneElse);
         Change(id, pr => pr.Buyer = ((IObjectSpaceLink)pr).ObjectSpace.GetObjectByKey<ApplicationUser>(buyer));
-        Assert.Equal($"T=Desk A=12.00 B={shown} U={shown}", RenderFor(id, "OneUser", prefetch));
+        Assert.Equal("T=Desk A=12.00 B=someone-else U=someone-else", RenderFor(id, "OneUser", prefetch));
+    }
+
+    /// <summary>References the user may not read (the buyer, the workflow instance) are blank in their space (DevExpress 26.2
+    /// detaches a prefetched one): saving another member neither trips the locks or the workflow link check, nor writes the
+    /// blanks to the row.</summary>
+    [Theory, InlineData("Editor", false), InlineData("Editor", true), InlineData("EditorNoBuyer", false), InlineData("EditorNoBuyer", true)]
+    public void Saving_a_request_keeps_the_references_its_editor_cannot_read(string user, bool prefetch)
+    {
+        var id = Notified();
+        Guid subject;
+        using (var os = db.NewObjectSpace()) subject = os.GetObjectByKey<WorkflowNotification>(id).Instance!.SubjectId;
+        var fired = rt.Fire(new WorkflowCaller("starter", _ => true, db.NewObjectSpace(), db.NewObjectSpace), typeof(PurchaseRequest), subject, "Finish");
+        Assert.True(fired.Ok, fired.Message);   // "done" locks Buyer
+        using (var provider = LogOn(user, out _, prefetch))
+        using (var secured = provider.CreateObjectSpace())
+        {
+            var pr = secured.GetObjectsQuery<PurchaseRequest>().Single(r => r.ID == subject);
+            Assert.Null(pr.Buyer);
+            Assert.Null(pr.Workflow);
+            pr.Title = "Chair";
+            secured.CommitChanges();
+        }
+        using var check = db.NewObjectSpace();
+        var saved = check.GetObjectByKey<PurchaseRequest>(subject);
+        Assert.Equal(("Chair", buyer, true), (saved.Title, saved.Buyer!.ID, saved.Workflow != null));
     }
 
     /// <summary>A calculated member's getter reads members no permission check names, so it is not snapshotted: it is filled
