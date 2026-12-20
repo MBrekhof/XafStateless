@@ -22,7 +22,8 @@ host's `nuget.config` with a token that can read packages). Versions after 0.6.0
 6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
 
 **Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
-package (or moving to a new version) run the host once with its database update switch (XAF's
+package (or moving to a new version; the one after 0.6.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table) run the
+host once with its database update switch (XAF's
 `--updateDatabase` switch); outside a debugger a schema mismatch otherwise stops the app at startup.
 
 ## 2. Modules
@@ -43,7 +44,7 @@ builder.Modules
     .Add<XafStateless.Blazor.XafStatelessBlazorModule>();
 ```
 
-`XafStatelessBlazorModule` holds the string lookup editors and the Diagram view item. It requires `XafStatelessModule`.
+`XafStatelessBlazorModule` holds the string lookup editors and the Diagram and Canvas view items. It requires `XafStatelessModule`.
 You can instead add it with `RequiredModuleTypes.Add(typeof(XafStateless.Blazor.XafStatelessBlazorModule))` in the host's
 Blazor module.
 
@@ -173,6 +174,9 @@ renderer (`mermaid.min.js`, no CDN). Add both script tags to the host page **bef
 Without them the diagram view item cannot draw. It catches the failed script call and shows "Diagram scripts are not
 loaded" in place of the diagram; the rest of the view keeps working.
 
+The canvas on the definition's Design tab needs no tag: it imports its script (`_content/XafStateless.Blazor/canvas.js`)
+itself.
+
 ## 6. Roles
 
 Seed the roles in the host's `ModuleUpdater` with `WorkflowPermissions` (`XafStateless.Module.Services`). The demo
@@ -280,8 +284,15 @@ PermissionPolicyRole GrantRole(string name, Action<PermissionPolicyRole> grant) 
   change: a state with a problem gets a red row and a Problem text in the States list and a red box in the diagram
   (problems of the definition as a whole are listed under the diagram), and
   Publish and Dry run stay disabled (their tooltip names the first problem) until it validates. Validate shows the
-  result without saving. The service validates again on Publish and Dry run. Edits saved in a separate state or
-  transition tab reach the definition view when it refreshes (its Refresh action).
+  result without saving. The service validates again on Publish and Dry run.
+- **A definition's parts open in popups.** On the definition view, states, transitions, effects and rule sets open in a
+  popup on the definition's own object space, from the lists and from the Design tab. The popup has Close and no Cancel: its
+  edits stand on the definition at once, the definition's Save stores them, and leaving without saving discards them.
+  On a Published or Retired definition the popup is read-only.
+- **Transitions follow their states.** Renaming a state's key on a draft, in a form or on the canvas, renames it in the
+  transitions and the initial state; deleting a state deletes its transitions. Not while two states have the same key, or
+  the new key is empty: validation then reports the problem. Code that edits definitions outside the definition view gets
+  this from `DefinitionEdit` (`Renamed`, `Delete`).
 - **Start and Transition need Write on the subject.** Reading a subject is not enough to start its workflow or to fire
   one of its manual transitions, even one without a required role: the runtime checks Write on the subject through the
   caller's security strategy (`IsGrantedExtensions.CanWrite`) and refuses with "changing the workflow of this
@@ -616,7 +627,7 @@ screen (XSM-033). The demo's `StartRequestsScreen` (`XafStateless.Demo.Module/Bu
 ## 12. Check it
 
 Run the host, log on as a designer, and open **Workflow > Workflow Definition**. Create a definition for the subject
-class and publish it: the diagram draws under the States and Transitions tabs. Then, as a participant, open a subject
+class, on the Design tab or in the States and Transitions lists, and publish it: the diagram draws under the tabs. Then, as a participant, open a subject
 and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo.
 
 ## Limits

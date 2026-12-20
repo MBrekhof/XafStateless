@@ -46,6 +46,7 @@ public sealed class DefinitionService(DefinitionStore store, WorkflowActionCatal
         {
             var state = os.CreateObject<WorkflowState>();
             (state.Key, state.Caption, state.Kind, state.TaskRole, state.WaitMinutes, state.LockedMembers) = (s.Key, s.Caption, s.Kind, s.TaskRole, s.WaitMinutes, s.LockedMembers);
+            (state.CanvasX, state.CanvasY) = (s.CanvasX, s.CanvasY);
             foreach (var e in s.Effects)
             {
                 var effect = os.CreateObject<WorkflowEffect>();

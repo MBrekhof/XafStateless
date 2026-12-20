@@ -1,0 +1,2265 @@
+diff --git a/README.md b/README.md
+index 7e02ff4..f52be1c 100644
+--- a/README.md
++++ b/README.md
+@@ -17,6 +17,12 @@ The designer validates as you edit: a problem with a state shows on that state,
+ diagram; problems of the definition as a whole (for example "no state is Final") are listed under the diagram. Publish
+ and Dry run stay disabled until everything is fixed.
+ 
++A workflow can be drawn as well as filled in: the **Design** tab of a definition shows the steps as boxes and the actions
++as arrows. Add a step, drag it, drag from its dot to the next step to connect them, double-click to configure. The lists
++next to it show the same unsaved work, and one Save or Publish stores all of it.
++
++![The Design tab: three steps connected by dragging](docs/screenshots/designer-canvas.png)
++
+ ## Compared with XAF's StateMachine module
+ 
+ XAF's built-in StateMachine module was checked against the DevExpress documentation ([113713](https://docs.devexpress.com/eXpressAppFramework/113713), [113714](https://docs.devexpress.com/eXpressAppFramework/113714) and [113715](https://docs.devexpress.com/eXpressAppFramework/113715)).
+@@ -45,7 +51,7 @@ There are three layers:
+   - the publish lifecycle;
+   - the runtime: start, fire, decide, timers and effects;
+   - the controllers.
+-- `XafStateless.Blazor` holds the lookup editors and the diagram.
++- `XafStateless.Blazor` holds the lookup editors, the diagram and the Design tab's canvas.
+ 
+ `demo/` is a small XAF Blazor host. Open the linked HTML for the interactive version of the diagram above, with light
+ and dark themes.
+@@ -77,7 +83,9 @@ Proof of concept, feature-complete for the demo:
+   workflow on each selected subject, through the user's secured object space;
+ - the designer: Target Type picked from the workflow subject classes, validation while editing (problem states in red in
+   the list and the diagram, Publish and Dry run gated), the diagram with zoom, portrait/landscape, details toggle (roles,
+-  wait durations, locked fields, criteria) and colors by step type.
++  wait durations, locked fields, criteria) and colors by step type;
++- the Design tab: add, move, connect, reconnect, rename and remove steps and actions on a canvas with pan and zoom, by mouse
++  or keyboard; positions are stored and copied to a new version. No undo: leaving without saving discards the changes.
+ 
+ Coverage:
+ - Engine and module: unit and LocalDB tests (`dotnet test XafStateless.slnx`).
+@@ -88,6 +96,8 @@ Coverage:
+ - Diagram labels: `DiagramMarkupTests` in the same project loads the shipped diagram scripts into a blank page (no demo
+   needed: `dotnet test tests\XafStateless.E2E --filter FullyQualifiedName~DiagramMarkupTests`) and checks that markup in
+   a caption, trigger, role, criteria or locked member draws as text, light and dark.
++- The canvas: `CanvasTests` draws, configures and publishes a workflow in the demo without opening a tab or pressing Refresh;
++  `CanvasScriptTests` loads the canvas script into a blank page (no demo needed). `DefinitionPartTests` covers the popups.
+ 
+ Host trial: the module was added to a second XAF host (its own job framework, Hangfire, Web API) by following
+ [docs/integrating.md](docs/integrating.md), with no module change; results and findings are in
+diff --git a/docs/integrating.md b/docs/integrating.md
+index 6433c0b..50d354d 100644
+--- a/docs/integrating.md
++++ b/docs/integrating.md
+@@ -22,7 +22,8 @@ host's `nuget.config` with a token that can read packages). Versions after 0.6.0
+ 6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
+ 
+ **Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
+-package (or moving to a new version) run the host once with its database update switch (XAF's
++package (or moving to a new version; the one after 0.6.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table) run the
++host once with its database update switch (XAF's
+ `--updateDatabase` switch); outside a debugger a schema mismatch otherwise stops the app at startup.
+ 
+ ## 2. Modules
+@@ -43,7 +44,7 @@ builder.Modules
+     .Add<XafStateless.Blazor.XafStatelessBlazorModule>();
+ ```
+ 
+-`XafStatelessBlazorModule` holds the string lookup editors and the Diagram view item. It requires `XafStatelessModule`.
++`XafStatelessBlazorModule` holds the string lookup editors and the Diagram and Canvas view items. It requires `XafStatelessModule`.
+ You can instead add it with `RequiredModuleTypes.Add(typeof(XafStateless.Blazor.XafStatelessBlazorModule))` in the host's
+ Blazor module.
+ 
+@@ -173,6 +174,9 @@ renderer (`mermaid.min.js`, no CDN). Add both script tags to the host page **bef
+ Without them the diagram view item cannot draw. It catches the failed script call and shows "Diagram scripts are not
+ loaded" in place of the diagram; the rest of the view keeps working.
+ 
++The canvas on the definition's Design tab needs no tag: it imports its script (`_content/XafStateless.Blazor/canvas.js`)
++itself.
++
+ ## 6. Roles
+ 
+ Seed the roles in the host's `ModuleUpdater` with `WorkflowPermissions` (`XafStateless.Module.Services`). The demo
+@@ -280,8 +284,15 @@ PermissionPolicyRole GrantRole(string name, Action<PermissionPolicyRole> grant)
+   change: a state with a problem gets a red row and a Problem text in the States list and a red box in the diagram
+   (problems of the definition as a whole are listed under the diagram), and
+   Publish and Dry run stay disabled (their tooltip names the first problem) until it validates. Validate shows the
+-  result without saving. The service validates again on Publish and Dry run. Edits saved in a separate state or
+-  transition tab reach the definition view when it refreshes (its Refresh action).
++  result without saving. The service validates again on Publish and Dry run.
++- **A definition's parts open in popups.** On the definition view, states, transitions, effects and rule sets open in a
++  popup on the definition's own object space, from the lists and from the Design tab. The popup has Close and no Cancel: its
++  edits stand on the definition at once, the definition's Save stores them, and leaving without saving discards them.
++  On a Published or Retired definition the popup is read-only.
++- **Transitions follow their states.** Renaming a state's key on a draft, in a form or on the canvas, renames it in the
++  transitions and the initial state; deleting a state deletes its transitions. Not while two states have the same key, or
++  the new key is empty: validation then reports the problem. Code that edits definitions outside the definition view gets
++  this from `DefinitionEdit` (`Renamed`, `Delete`).
+ - **Start and Transition need Write on the subject.** Reading a subject is not enough to start its workflow or to fire
+   one of its manual transitions, even one without a required role: the runtime checks Write on the subject through the
+   caller's security strategy (`IsGrantedExtensions.CanWrite`) and refuses with "changing the workflow of this
+@@ -616,7 +627,7 @@ screen (XSM-033). The demo's `StartRequestsScreen` (`XafStateless.Demo.Module/Bu
+ ## 12. Check it
+ 
+ Run the host, log on as a designer, and open **Workflow > Workflow Definition**. Create a definition for the subject
+-class and publish it: the diagram draws under the States and Transitions tabs. Then, as a participant, open a subject
++class, on the Design tab or in the States and Transitions lists, and publish it: the diagram draws under the tabs. Then, as a participant, open a subject
+ and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo.
+ 
+ ## Limits
+diff --git a/docs/plans/2026-12-20-card-3656-graphical-designer.md b/docs/plans/2026-12-20-card-3656-graphical-designer.md
+index f2644f6..2e327d0 100644
+--- a/docs/plans/2026-12-20-card-3656-graphical-designer.md
++++ b/docs/plans/2026-12-20-card-3656-graphical-designer.md
+@@ -1,6 +1,12 @@
+ # CARD-3656: a graphical designer (canvas) for the workflow definition
+ 
+-Status 2026-12-20: waiting for Martin's decisions; nothing is built. Written by Mistral Vibe 3.1.4 (session
++Status 2026-12-20: built. Martin's answers to the questions below: 1 a, 2 a, 3 a, 4 a ("start with the recommended answers as
++starting position"). What was built differs from the plan text where the corrections say so, and in these names:
++`DefinitionEdit` (the edit operations and the layout), `DefinitionPartController` (the popups), `DefinitionReferenceController`
++(the key cascade). The Task 1 spike passed as corrected: an unsaved state of an unsaved definition opens in the popup, takes an
++effect, reopens, and one Save stores it all (`DefinitionPartTests`). It also covers rule sets, which are opened the same way.
++
++Written by Mistral Vibe 3.1.4 (session
+ `7dbfc5d0-dd22-0a8c-a26d-89d46a7457ca`, 3.9 minutes, 2,052,961 input tokens of which 1,938,944 cached, 31,658 output).
+ Its unedited text and the brief are in `docs/reviews/2026-12-20-CARD-3656/`.
+ 
+diff --git a/src/XafStateless.Blazor/Canvas.razor b/src/XafStateless.Blazor/Canvas.razor
+new file mode 100644
+index 0000000..f69cfb5
+--- /dev/null
++++ b/src/XafStateless.Blazor/Canvas.razor
+@@ -0,0 +1,139 @@
++@using DevExpress.Blazor
++@using Microsoft.JSInterop
++@implements IAsyncDisposable
++
++<style>
++    .xafstateless-canvas { --canvas-bg: #fff; --canvas-fg: #3f3f46; --canvas-dot: #d4d4d8; --canvas-select: #0f6cbd;
++        position: relative; overflow: hidden; height: 460px; touch-action: none; user-select: none; cursor: grab;
++        color: var(--canvas-fg); background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 20px 20px var(--canvas-bg);
++        border: 1px solid var(--canvas-dot); border-radius: 6px; }
++    .dxbl-theme-dark .xafstateless-canvas { --canvas-bg: #18181b; --canvas-fg: #d4d4d8; --canvas-dot: #3f3f46; --canvas-select: #62abf5; }
++    .xafstateless-canvas:focus { outline: none; }
++    .xafstateless-canvas.dragging { cursor: grabbing; }
++    .xafstateless-canvas .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
++    .xafstateless-canvas svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
++    .xafstateless-canvas .node { position: absolute; box-sizing: border-box; width: 180px; height: 60px; padding: 8px 14px; border: 2px solid;
++        border-radius: 8px; cursor: pointer; line-height: 1.35; }
++    .xafstateless-canvas .node .caption { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++    .xafstateless-canvas .node .kind { font-size: .8em; opacity: .8; }
++    .xafstateless-canvas .node.problem { border-style: dashed; border-color: #c62828 !important; }
++    .xafstateless-canvas .node:focus { outline: none; }
++    .xafstateless-canvas .node.selected, .xafstateless-canvas .node:focus-visible, .xafstateless-canvas .node.target { box-shadow: 0 0 0 3px var(--canvas-select); }
++    .xafstateless-canvas .port { position: absolute; right: -9px; top: 19px; box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%;
++        border: 2px solid var(--canvas-bg); background: var(--canvas-fg); cursor: crosshair; }
++    .xafstateless-canvas .port:hover { background: var(--canvas-select); }
++    .xafstateless-canvas .edge { cursor: pointer; outline: none; }
++    .xafstateless-canvas .edge .line { fill: none; stroke: currentColor; stroke-width: 1.8; }
++    .xafstateless-canvas .edge .hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
++    .xafstateless-canvas .edge text { fill: currentColor; stroke: var(--canvas-bg); stroke-width: 5px; paint-order: stroke; font-size: 13px; text-anchor: middle; }
++    .xafstateless-canvas .edge.selected, .xafstateless-canvas .edge:focus-visible { color: var(--canvas-select); }
++    .xafstateless-canvas .edge.selected .line, .xafstateless-canvas .edge:focus-visible .line { stroke-width: 3; }
++    .xafstateless-canvas .end { fill: var(--canvas-select); stroke: var(--canvas-bg); stroke-width: 2; cursor: crosshair; }
++</style>
++
++<div class="xafstateless-canvas-root">
++    <div role="toolbar" aria-label="Designer" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">
++        @if (!Graph.ReadOnly)
++        {
++            @Tool("Add step", "Add a step and open it", Add, true)
++        }
++        @Tool("Open", "Open the selected step or action", Open, node != null || edge != null)
++        @if (!Graph.ReadOnly)
++        {
++            @Tool("Make initial", "Start the workflow at the selected step", SetInitial, node is { Initial: false })
++            @Tool("Remove", "Remove the selected step (with its actions) or action", Remove, node != null || edge != null)
++        }
++        <span style="width:12px;"></span>
++        @Tool("−", "Zoom out", () => Call("zoom", 0.8), true)
++        @Tool("+", "Zoom in", () => Call("zoom", 1.25), true)
++        @Tool("Fit", "Show the whole workflow", () => Call("fit"), true)
++    </div>
++    <div class="xafstateless-canvas" @ref="container" role="group" aria-label="Workflow designer"></div>
++    @if (failed)
++    {
++        <p class="xafstateless-canvas-missing">The designer's script (_content/XafStateless.Blazor/canvas.js) could not be loaded.</p>
++    }
++    else if (!Graph.ReadOnly)
++    {
++        <div style="margin-top:6px;font-size:.85em;opacity:.8;">
++            Drag a step to move it, drag from its dot to another step to connect them, double-click to open. Ctrl + wheel zooms.
++        </div>
++    }
++</div>
++
++@code {
++    [Parameter] public CanvasGraph Graph { get; set; } = CanvasGraph.Empty;
++    [Parameter] public CanvasViewItem Owner { get; set; } = default!;
++    [Inject] IJSRuntime JS { get; set; } = default!;
++
++    // The version makes browsers fetch the script again after a package update.
++    static readonly string Script = $"./_content/XafStateless.Blazor/canvas.js?v={typeof(Canvas).Assembly.ManifestModule.ModuleVersionId:N}";
++
++    ElementReference container;
++    DotNetObjectReference<Canvas>? self;
++    IJSObjectReference? module, canvas;
++    CanvasGraph? drawn;
++    string? selected, drawnSelected;
++    bool failed;
++
++    CanvasNode? node => Graph.Nodes.FirstOrDefault(n => n.Id == selected);
++    CanvasEdge? edge => Graph.Edges.FirstOrDefault(e => e.Id == selected);
++
++    RenderFragment Tool(string text, string label, Func<Task> click, bool enabled) =>
++        @<DxButton Text="@text" SizeMode="SizeMode.Small" RenderStyle="ButtonRenderStyle.Secondary" RenderStyleMode="ButtonRenderStyleMode.Outline"
++                   Enabled="enabled" Attributes="@(new Dictionary<string, object> { ["title"] = label, ["aria-label"] = text.Length == 1 ? label : text })" Click="@(() => click())" />;
++
++    protected override async Task OnAfterRenderAsync(bool firstRender)
++    {
++        await Guarded(async () =>
++        {
++            if (firstRender)
++            {
++                self = DotNetObjectReference.Create(this);
++                module = await JS.InvokeAsync<IJSObjectReference>("import", Script);
++                canvas = await module.InvokeAsync<IJSObjectReference>("create", container, self);
++            }
++            if (canvas == null || (ReferenceEquals(Graph, drawn) && selected == drawnSelected)) return;
++            (drawn, drawnSelected) = (Graph, selected);
++            await canvas.InvokeVoidAsync("render", Graph, selected);
++        });
++    }
++
++    async Task Add()
++    {
++        if (canvas == null) return;
++        var spot = await canvas.InvokeAsync<int[]>("freeSpot");
++        selected = Owner.Add(spot[0], spot[1]) ?? selected;
++    }
++
++    Task Open() { if (selected != null) Owner.Open(selected); return Task.CompletedTask; }
++    Task SetInitial() { if (selected != null) Owner.SetInitial(selected); return Task.CompletedTask; }
++    Task Remove() { if (selected != null) Owner.Delete(selected); selected = null; return Task.CompletedTask; }
++    Task Call(string function, params object[] args) => Guarded(async () => { if (canvas != null) await canvas.InvokeVoidAsync(function, args); });
++
++    // ---- from canvas.js ----
++
++    [JSInvokable] public void OnSelect(string? id) { selected = drawnSelected = id; StateHasChanged(); }   // the script has drawn it already
++    [JSInvokable] public void OnMove(string id, int x, int y) { Owner.Move(id, x, y); StateHasChanged(); }
++    [JSInvokable] public void OnConnect(string from, string to) { selected = Owner.Connect(from, to) ?? selected; StateHasChanged(); }
++    [JSInvokable] public void OnReconnect(string id, string to) { Owner.Reconnect(id, to); StateHasChanged(); }
++    [JSInvokable] public void OnOpen(string id) => Owner.Open(id);
++    [JSInvokable] public void OnDelete(string id) { Owner.Delete(id); selected = null; StateHasChanged(); }
++
++    async Task Guarded(Func<Task> call)
++    {
++        try { await call(); }
++        catch (JSException) when (canvas == null) { failed = true; StateHasChanged(); }   // the import failed: say so instead of breaking the circuit
++        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException) { }   // the page or the tab is gone
++    }
++
++    public async ValueTask DisposeAsync()
++    {
++        await Guarded(async () =>
++        {
++            if (canvas != null) { await canvas.InvokeVoidAsync("dispose"); await canvas.DisposeAsync(); }
++            if (module != null) await module.DisposeAsync();
++        });
++        self?.Dispose();
++    }
++}
+diff --git a/src/XafStateless.Blazor/CanvasModel.cs b/src/XafStateless.Blazor/CanvasModel.cs
+new file mode 100644
+index 0000000..a749282
+--- /dev/null
++++ b/src/XafStateless.Blazor/CanvasModel.cs
+@@ -0,0 +1,21 @@
++using DevExpress.ExpressApp.Blazor.Components.Models;
++
++namespace XafStateless.Blazor;
++
++/// <summary>What the canvas draws; canvas.js gets it as JSON. Ids are the entities' keys.</summary>
++public sealed record CanvasGraph(IReadOnlyList<CanvasNode> Nodes, IReadOnlyList<CanvasEdge> Edges, bool ReadOnly)
++{
++    public static readonly CanvasGraph Empty = new([], [], true);
++}
++
++public sealed record CanvasNode(string Id, string Caption, string Kind, int X, int Y, bool Initial, string? Problem, string Fill, string Stroke, string Color);
++
++public sealed record CanvasEdge(string Id, string From, string To, string Label);
++
++/// <summary>Component model of <see cref="Canvas"/>; property names match its [Parameter]s (XAF maps them by name).</summary>
++public class CanvasModel : ComponentModelBase
++{
++    public CanvasGraph Graph { get => GetPropertyValue<CanvasGraph>(); set => SetPropertyValue(value); }
++    public CanvasViewItem Owner { get => GetPropertyValue<CanvasViewItem>(); set => SetPropertyValue(value); }
++    public override Type ComponentType => typeof(Canvas);
++}
+diff --git a/src/XafStateless.Blazor/CanvasViewItem.cs b/src/XafStateless.Blazor/CanvasViewItem.cs
+new file mode 100644
+index 0000000..82dcd23
+--- /dev/null
++++ b/src/XafStateless.Blazor/CanvasViewItem.cs
+@@ -0,0 +1,149 @@
++using DevExpress.ExpressApp;
++using DevExpress.ExpressApp.Blazor;
++using DevExpress.ExpressApp.Blazor.Components;
++using DevExpress.ExpressApp.Blazor.Components.Models;
++using DevExpress.ExpressApp.Editors;
++using DevExpress.ExpressApp.Model;
++using Microsoft.AspNetCore.Components;
++using XafStateless.Engine;
++using XafStateless.Module.BusinessObjects;
++using XafStateless.Module.Controllers;
++using XafStateless.Module.Services;
++
++namespace XafStateless.Blazor;
++
++public interface IModelCanvasViewItem : IModelViewItem;
++
++/// <summary>The graphical designer on a WorkflowDefinition (CARD-3656): states as boxes, transitions as arrows, edited in place.
++/// Every edit goes through <see cref="DefinitionEdit"/> on the view's object space, so the lists, validation and Save see it like
++/// a form edit. The definition's controller validates on every change and pushes the result here, which redraws.</summary>
++[ViewItem(typeof(IModelCanvasViewItem))]
++public sealed class CanvasViewItem(IModelViewItem model, Type objectType) :
++    ViewItem(objectType, model.Id), IComponentContentHolder, IComplexViewItem, IDefinitionValidationListener
++{
++    CanvasModel? componentModel;
++    IObjectSpace? objectSpace;
++    XafApplication? application;
++    DefinitionResult? validation;
++
++    CanvasModel ComponentModel => componentModel ??= new CanvasModel { Owner = this, Graph = CanvasGraph.Empty };
++    WorkflowDefinition? Definition => View?.CurrentObject as WorkflowDefinition;
++    bool ReadOnly => Definition is not { State: DefinitionState.Draft } || View is not { } view || !view.AllowEdit;
++
++    RenderFragment IComponentContentHolder.ComponentContent =>
++        ComponentModelObserver.Create(ComponentModel, ComponentModel.GetComponentContent());
++
++    void IComplexViewItem.Setup(IObjectSpace objectSpace, XafApplication application)
++    {
++        (this.objectSpace, this.application) = (objectSpace, application);
++        objectSpace.Committed += ObjectSpace_Committed;
++        objectSpace.Reloaded += ObjectSpace_Committed;
++    }
++
++    protected override object CreateControlCore()
++    {
++        Update();
++        return ComponentModel;
++    }
++
++    protected override void OnCurrentObjectChanged()
++    {
++        base.OnCurrentObjectChanged();
++        Update();
++    }
++
++    void ObjectSpace_Committed(object? sender, EventArgs e) => Update();
++
++    public void OnValidated(DefinitionResult? result)
++    {
++        validation = result;
++        Update();
++    }
++
++    void Update()
++    {
++        if (Definition is not { } d || objectSpace is not { } os) { ComponentModel.Graph = CanvasGraph.Empty; return; }
++        var problems = (validation?.Findings ?? []).Where(f => f.State != null).ToLookup(f => f.State, f => f.Message);
++        var idOf = new Dictionary<string, string>();   // a draft may hold duplicate keys: the first one gets the arrows
++        var nodes = new List<CanvasNode>();
++        foreach (var (s, (x, y)) in DefinitionEdit.Positions(os, d))
++        {
++            var key = s.Key ?? "";
++            idOf.TryAdd(key, IdOf(s));
++            var problem = problems.Contains(key) ? string.Join("; ", problems[key]) : null;
++            var css = WorkflowMermaid.StyleOf(s.Kind).Split(',').Select(p => p.Split(':')).ToDictionary(p => p[0], p => p[1]);
++            nodes.Add(new(IdOf(s), string.IsNullOrWhiteSpace(s.Caption) ? key : s.Caption, s.Kind.ToString(), x, y, key != "" && key == d.InitialStateKey, problem,
++                css["fill"], css["stroke"], css.GetValueOrDefault("color", "#27272a")));
++        }
++        // An arrow needs both ends; a transition to or from an unknown key is in the validation messages.
++        var edges = DefinitionEdit.Transitions(os, d).OrderBy(t => t.Order)
++            .Where(t => idOf.ContainsKey(t.FromKey ?? "") && idOf.ContainsKey(t.ToKey ?? ""))
++            .Select(t => new CanvasEdge(IdOf(t), idOf[t.FromKey ?? ""], idOf[t.ToKey ?? ""], t.Trigger ?? "")).ToList();
++        ComponentModel.Graph = new(nodes, edges, ReadOnly);
++    }
++
++    static string IdOf(object part) => part switch { WorkflowState s => s.ID.ToString(), WorkflowTransition t => t.ID.ToString(), _ => "" };
++
++    // ---- edits, called by the component; ids come from the browser, so each is looked up in this definition ----
++
++    internal string? Add(int x, int y) => Edit((os, d) =>
++    {
++        var state = DefinitionEdit.AddState(os, d, x, y);
++        Open(state);
++        return IdOf(state);
++    });
++
++    internal void Move(string id, int x, int y) => Edit((os, d) => { if (State(os, d, id) is { } s) DefinitionEdit.Move(os, d, s, x, y); return id; });
++
++    internal string? Connect(string from, string to) => Edit((os, d) =>
++        State(os, d, from) is { } a && State(os, d, to) is { } b ? IdOf(DefinitionEdit.Connect(os, d, a, b)) : null);
++
++    internal void Reconnect(string id, string to) => Edit((os, d) =>
++    {
++        if (Part(os, d, id) is WorkflowTransition t && State(os, d, to) is { } s) DefinitionEdit.Reconnect(d, t, s);
++        return id;
++    });
++
++    internal void Delete(string id) => Edit((os, d) => { if (Part(os, d, id) is { } part) DefinitionEdit.Delete(os, d, part); return id; });
++
++    internal void SetInitial(string id) => Edit((os, d) => { if (State(os, d, id) is { } s) DefinitionEdit.SetInitial(d, s); return id; });
++
++    /// <summary>The part's own view in a popup; on a read-only definition it shows read-only.</summary>
++    internal void Open(string id)
++    {
++        if (Definition is { } d && objectSpace is { } os && Part(os, d, id) is { } part) Open(part);
++    }
++
++    void Open(object part)
++    {
++        var parameters = new ShowViewParameters();
++        DefinitionPartController.Show(application!, View, part, parameters);
++        application!.ShowViewStrategy.ShowView(parameters, new ShowViewSource(null, null));
++    }
++
++    string? Edit(Func<IObjectSpace, WorkflowDefinition, string?> edit)
++    {
++        if (ReadOnly || objectSpace is not { } os || Definition is not { } d) { Update(); return null; }   // Update: undo what the browser drew
++        try
++        {
++            return edit(os, d);
++        }
++        catch (Exception ex)   // these calls come from the browser, outside XAF's own error handling
++        {
++            application!.ShowViewStrategy.ShowMessage(ex.Message, InformationType.Error);
++            return null;
++        }
++        finally { Update(); }
++    }
++
++    static object? Part(IObjectSpace os, WorkflowDefinition d, string id) =>
++        (object?)State(os, d, id) ?? DefinitionEdit.Transitions(os, d).FirstOrDefault(t => IdOf(t) == id);
++
++    static WorkflowState? State(IObjectSpace os, WorkflowDefinition d, string id) => DefinitionEdit.States(os, d).FirstOrDefault(s => IdOf(s) == id);
++
++    protected override void Dispose(bool disposing)
++    {
++        if (objectSpace != null) { objectSpace.Committed -= ObjectSpace_Committed; objectSpace.Reloaded -= ObjectSpace_Committed; }
++        base.Dispose(disposing);
++    }
++}
+diff --git a/src/XafStateless.Blazor/Model.DesignedDiffs.xafml b/src/XafStateless.Blazor/Model.DesignedDiffs.xafml
+index 9792053..5da73c5 100644
+--- a/src/XafStateless.Blazor/Model.DesignedDiffs.xafml
++++ b/src/XafStateless.Blazor/Model.DesignedDiffs.xafml
+@@ -3,10 +3,16 @@
+   <Views>
+     <DetailView Id="WorkflowDefinition_DetailView">
+       <Items>
++        <CanvasViewItem Id="Canvas" IsNewNode="True" />
+         <DiagramViewItem Id="Diagram" IsNewNode="True" />
+       </Items>
+       <Layout>
+         <LayoutGroup Id="Main">
++          <TabbedGroup Id="Tabs">
++            <LayoutGroup Id="Design" Caption="Design" Index="-1" IsNewNode="True">
++              <LayoutItem Id="Canvas" ViewItem="Canvas" ShowCaption="False" Index="0" IsNewNode="True" />
++            </LayoutGroup>
++          </TabbedGroup>
+           <LayoutItem Id="Diagram" ViewItem="Diagram" ShowCaption="False" Index="100" IsNewNode="True" />
+         </LayoutGroup>
+       </Layout>
+diff --git a/src/XafStateless.Blazor/wwwroot/canvas.js b/src/XafStateless.Blazor/wwwroot/canvas.js
+new file mode 100644
+index 0000000..f793f08
+--- /dev/null
++++ b/src/XafStateless.Blazor/wwwroot/canvas.js
+@@ -0,0 +1,284 @@
++// The workflow designer's canvas (CARD-3656): draws a CanvasGraph and reports gestures. Imported as a module by Canvas.razor.
++// The server owns the data: a gesture previews here, is reported once when it ends, and the next render shows what came of it.
++// All texts go in through textContent, never as markup.
++const W = 180, H = 60;                  // a node's size, as in Canvas.razor's styles
++const NS = "http://www.w3.org/2000/svg";
++
++function svg(name, attributes, parent) {
++    const e = document.createElementNS(NS, name);
++    for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
++    parent.append(e);
++    return e;
++}
++
++function div(className, parent, text) {
++    const e = document.createElement("div");
++    e.className = className;
++    if (text !== undefined) e.textContent = text;
++    parent.append(e);
++    return e;
++}
++
++/// The curve of the i-th of n parallel arrows from a to b, as its four Bezier points.
++export function route(a, b, i, n) {
++    const shift = (i - (n - 1) / 2) * 22;
++    if (a === b) {                                         // back to itself: a loop above the node
++        const rise = 60 + i * 30, half = 24 + i * 8;
++        return [[a.x + W / 2 - half, a.y], [a.x + W / 2 - half, a.y - rise], [a.x + W / 2 + half, a.y - rise], [a.x + W / 2 + half, a.y]];
++    }
++    if (b.x - a.x >= W + 30) {                             // forward: right side to left side
++        const bend = (b.x - a.x - W) / 2, spread = shift / 2.5, y1 = a.y + H / 2 + spread, y2 = b.y + H / 2 + spread;
++        return [[a.x + W, y1], [a.x + W + bend, y1 + shift * 2], [b.x - bend, y2 + shift * 2], [b.x, y2]];
++    }
++    if (Math.abs(b.y - a.y) > H + 20) {                    // above or below: the sides that face each other
++        const down = b.y > a.y, x1 = a.x + W / 2 + shift + (down ? 12 : -12), x2 = b.x + W / 2 + shift + (down ? 12 : -12);
++        const y1 = down ? a.y + H : a.y, y2 = down ? b.y : b.y + H, bend = (y2 - y1) / 2;
++        return [[x1, y1], [x1 + shift, y1 + bend], [x2 + shift, y2 - bend], [x2, y2]];
++    }
++    const depth = Math.max(a.y, b.y) + H + 60 + i * 34;    // back along the same row: underneath
++    return [[a.x + W / 2 - 12, a.y + H], [a.x + W / 2 - 12, depth], [b.x + W / 2 + 12, depth], [b.x + W / 2 + 12, b.y + H]];
++}
++
++const path = p => `M${p[0]} C${p[1]} ${p[2]} ${p[3]}`;
++const middle = p => [0, 1].map(k => (p[0][k] + 3 * p[1][k] + 3 * p[2][k] + p[3][k]) / 8);
++
++export function create(root, dotnet) {
++    let graph = { nodes: [], edges: [], readOnly: true }, selected = null;
++    let view = { x: 0, y: 0, k: 1 }, fitted = false;
++    let redrawing = false, gesture = null, pending = null;                    // a render that arrives during a gesture waits for its end
++    const marker = "canvas-arrow-" + Math.random().toString(36).slice(2);
++
++    root.tabIndex = -1;
++    const layer = div("layer", root);
++    const lines = svg("svg", {}, layer);
++    const nodes = div("nodes", layer);
++    const handles = svg("svg", {}, layer);                 // above the nodes: an arrow ends on a node's edge
++
++    const nodeOf = id => graph.nodes.find(n => n.id === id);
++    const report = (method, ...args) => dotnet.invokeMethodAsync(method, ...args).catch(e => console.error("canvas: " + method, e));
++
++    function place() {
++        layer.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
++        root.style.backgroundPosition = `${view.x}px ${view.y}px`;
++    }
++
++    function fit() {
++        const box = root.getBoundingClientRect();
++        if (!box.width || !graph.nodes.length) return;     // hidden, or nothing to show yet
++        fitted = true;
++        const xs = graph.nodes.map(n => n.x), ys = graph.nodes.map(n => n.y);
++        const left = Math.min(...xs) - 30, top = Math.min(...ys) - 70, width = Math.max(...xs) + W + 30 - left, height = Math.max(...ys) + H + 90 - top;
++        const k = Math.max(0.05, Math.min(1, box.width / width, box.height / height));
++        view = { k, x: (box.width - width * k) / 2 - left * k, y: (box.height - height * k) / 2 - top * k };
++        place();
++    }
++
++    /// Scales around a point of the canvas (its middle by default).
++    function zoom(factor, cx, cy) {
++        const box = root.getBoundingClientRect();
++        cx ??= box.width / 2; cy ??= box.height / 2;
++        const k = Math.min(3, Math.max(Math.min(0.1, view.k), view.k * factor));
++        view = { k, x: cx - (cx - view.x) * k / view.k, y: cy - (cy - view.y) * k / view.k };
++        place();
++    }
++
++    /// The pointer's place in the drawing.
++    function point(e) {
++        const box = root.getBoundingClientRect();
++        return { x: (e.clientX - box.left - view.x) / view.k, y: (e.clientY - box.top - view.y) / view.k };
++    }
++
++    /// Where a new node goes: right of the selected one, else in the middle of what is visible; below what is already there.
++    function freeSpot() {
++        const box = root.getBoundingClientRect(), from = nodeOf(selected);
++        const x = Math.round(from ? from.x + 260 : (box.width / 2 - view.x) / view.k - W / 2);
++        let y = Math.round(from ? from.y : (box.height / 2 - view.y) / view.k - H / 2);
++        const taken = () => graph.nodes.some(n => Math.abs(n.x - x) < W + 20 && Math.abs(n.y - y) < H + 20);
++        while (taken()) y += 120;
++        return [x, y];
++    }
++
++    function drawEdges() {
++        lines.replaceChildren();
++        handles.replaceChildren();
++        const defs = svg("defs", {}, lines);
++        const arrow = svg("marker", { id: marker, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" }, defs);
++        svg("path", { d: "M0 0 L10 5 L0 10 z", fill: "context-stroke" }, arrow);
++        const groups = new Map();
++        for (const e of graph.edges) {
++            const key = e.from + " " + e.to;
++            groups.set(key, [...(groups.get(key) ?? []), e]);
++        }
++        for (const e of graph.edges) {
++            const same = groups.get(e.from + " " + e.to), a = nodeOf(e.from), b = nodeOf(e.to);
++            const p = route(a, b, same.indexOf(e), same.length), [x, y] = middle(p);
++            const g = svg("g", { class: "edge" + (e.id === selected ? " selected" : ""), "data-id": e.id, tabindex: 0, role: "button",
++                "aria-label": `Action ${e.label}: ${a.caption} to ${b.caption}`, "aria-pressed": e.id === selected }, lines);
++            svg("path", { class: "hit", d: path(p) }, g);
++            svg("path", { class: "line", d: path(p), "marker-end": `url(#${marker})` }, g);
++            svg("text", { x, y: y + 4 }, g).textContent = e.label;
++            if (e.id === selected && !graph.readOnly) svg("circle", { class: "end", cx: p[3][0], cy: p[3][1], r: 7, "data-end": e.id }, handles);
++        }
++    }
++
++    function draw() {
++        const focused = root.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
++        drawEdges();
++        nodes.replaceChildren();
++        for (const n of graph.nodes) {
++            const e = div("node" + (n.id === selected ? " selected" : "") + (n.problem ? " problem" : ""), nodes);
++            e.dataset.id = n.id;
++            e.tabIndex = 0;
++            e.setAttribute("role", "button");
++            e.setAttribute("aria-pressed", n.id === selected);
++            e.setAttribute("aria-label", `Step ${n.caption}, ${n.kind}${n.initial ? ", initial step" : ""}${n.problem ? ", problem: " + n.problem : ""}`);
++            e.title = n.problem ?? n.caption;
++            Object.assign(e.style, { left: n.x + "px", top: n.y + "px", background: n.fill, borderColor: n.stroke, color: n.color });
++            div("caption", e, n.caption);
++            div("kind", e, (n.initial ? "▶ " : "") + n.kind);
++            if (!graph.readOnly) div("port", e).title = "Drag to another step to connect";
++        }
++        if (focused) {                                     // the same element, redrawn: not a selection by the user
++            redrawing = true;
++            root.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
++            redrawing = false;
++        }
++    }
++
++    function render(next, select) {
++        if (gesture) { pending = [next, select]; return; }
++        graph = next;
++        selected = select;
++        draw();
++        if (!fitted) fit();
++    }
++
++    function select(id) {
++        if (selected === id) return;
++        selected = id;
++        draw();
++        report("OnSelect", id);
++    }
++
++    // ---- pointer ----
++
++    function nodeAt(e) {
++        const id = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".node")?.dataset.id;
++        return root.contains(document.elementFromPoint(e.clientX, e.clientY)) ? nodeOf(id) : undefined;
++    }
++
++    function down(e) {
++        if (e.button !== 0 || gesture) return;
++        const end = e.target.dataset?.end, port = e.target.classList.contains("port");
++        const id = e.target.closest?.(".node, .edge")?.dataset.id ?? null;
++        const at = point(e), node = nodeOf(id);
++        root.setPointerCapture(e.pointerId);
++        e.preventDefault();                                // focus is set below: the press may redraw its target
++        const base = { pointer: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
++        if (end) gesture = { ...base, kind: "reconnect", id: end, from: nodeOf(graph.edges.find(x => x.id === end).from) };
++        else if (port) gesture = { ...base, kind: "connect", id, from: node };
++        else {
++            select(id);
++            (id ? root.querySelector(`[data-id="${CSS.escape(id)}"]`) : root).focus({ preventScroll: true });   // a form field left this way posts its value
++            if (node && !graph.readOnly) gesture = { ...base, kind: "move", id, dx: at.x - node.x, dy: at.y - node.y };
++            else if (!id) gesture = { ...base, kind: "pan", view: { ...view } };
++        }
++    }
++
++    function move(e) {
++        if (!gesture || e.pointerId !== gesture.pointer) return;
++        if (!gesture.moved && Math.hypot(e.clientX - gesture.sx, e.clientY - gesture.sy) < 5) return;   // a click, so far
++        gesture.moved = true;
++        root.classList.add("dragging");
++        const at = point(e);
++        if (gesture.kind === "pan") {
++            view = { ...view, x: gesture.view.x + e.clientX - gesture.sx, y: gesture.view.y + e.clientY - gesture.sy };
++            place();
++        } else if (gesture.kind === "move") {
++            const n = nodeOf(gesture.id), element = nodes.querySelector(`[data-id="${CSS.escape(n.id)}"]`);
++            n.x = Math.round(at.x - gesture.dx); n.y = Math.round(at.y - gesture.dy);
++            element.style.left = n.x + "px"; element.style.top = n.y + "px";
++            drawEdges();
++        } else {
++            const target = nodeAt(e);
++            for (const x of nodes.children) x.classList.toggle("target", x.dataset.id === target?.id);
++            gesture.line ??= svg("path", { fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-dasharray": "6 4", "marker-end": `url(#${marker})` }, lines);
++            gesture.line.setAttribute("d", `M${gesture.from.x + W} ${gesture.from.y + H / 2} L${at.x} ${at.y}`);
++        }
++    }
++
++    function up(e) {
++        if (!gesture || e.pointerId !== gesture.pointer) return;
++        const done = gesture, cancelled = e.type === "pointercancel", target = cancelled ? undefined : nodeAt(e);
++        gesture = null;
++        root.classList.remove("dragging");
++        const edit = !cancelled && done.moved && done.kind !== "pan";
++        if (done.kind === "move" && done.moved) {          // reported even when cancelled: the node stands there on screen
++            const n = nodeOf(done.id);
++            report("OnMove", n.id, n.x, n.y);
++        } else if (edit && target) {
++            if (done.kind === "connect") report("OnConnect", done.id, target.id);
++            else report("OnReconnect", done.id, target.id);
++        }
++        if (pending) { const p = pending; pending = null; render(...p); } else if (done.kind !== "pan" && done.kind !== "move") draw();
++    }
++
++    function wheel(e) {
++        if (!e.ctrlKey) return;                            // a plain wheel scrolls the page
++        e.preventDefault();
++        const box = root.getBoundingClientRect();
++        zoom(Math.exp(-e.deltaY / 400), e.clientX - box.left, e.clientY - box.top);
++    }
++
++    // The click of a double-click redraws the node, so the second one may hit a new element: ask for what is under the pointer.
++    function open(e) {
++        const id = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".node, .edge")?.dataset.id;
++        if (id && root.contains(e.target)) report("OnOpen", id);
++    }
++
++    // ---- keyboard: Tab walks the steps and actions, Enter opens, Delete removes, the arrows move a step ----
++
++    const arrows = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
++    let nudged = null;
++
++    function key(e) {
++        const id = e.target.closest?.(".node, .edge")?.dataset.id;
++        if (!id || gesture) return;
++        if (e.key === "Enter") report("OnOpen", id);
++        else if (e.key === " ") select(id);
++        else if (e.key === "Delete" && !graph.readOnly) report("OnDelete", id);
++        else if (arrows[e.key] && nodeOf(id) && !graph.readOnly) {
++            const n = nodeOf(id);
++            n.x += arrows[e.key][0]; n.y += arrows[e.key][1];
++            nudged = id;
++            draw();
++        } else return;
++        e.preventDefault();
++    }
++
++    function keyDone() {                                   // one report per run of arrow presses
++        const n = nudged && nodeOf(nudged);
++        nudged = null;
++        if (n) report("OnMove", n.id, n.x, n.y);
++    }
++
++    function focus(e) {
++        const id = e.target.closest?.(".node, .edge")?.dataset.id;
++        if (id && !gesture && !redrawing) select(id);
++    }
++
++    root.addEventListener("pointerdown", down);
++    root.addEventListener("pointermove", move);
++    root.addEventListener("pointerup", up);
++    root.addEventListener("pointercancel", up);
++    root.addEventListener("wheel", wheel, { passive: false });
++    root.addEventListener("dblclick", open);
++    root.addEventListener("keydown", key);
++    root.addEventListener("keyup", keyDone);
++    root.addEventListener("focusin", focus);
++    const resized = new ResizeObserver(() => { if (!fitted) fit(); });   // drawn while its tab was hidden
++    resized.observe(root);
++    place();
++
++    return { render, fit, zoom, freeSpot, dispose: () => { resized.disconnect(); root.replaceChildren(); } };
++}
+diff --git a/src/XafStateless.Module/BusinessObjects/WorkflowState.cs b/src/XafStateless.Module/BusinessObjects/WorkflowState.cs
+index b2b4ee1..4d05c79 100644
+--- a/src/XafStateless.Module/BusinessObjects/WorkflowState.cs
++++ b/src/XafStateless.Module/BusinessObjects/WorkflowState.cs
+@@ -1,4 +1,5 @@
+ using System.Collections.ObjectModel;
++using System.ComponentModel;
+ using System.ComponentModel.DataAnnotations.Schema;
+ using DevExpress.ExpressApp;
+ using DevExpress.ExpressApp.ConditionalAppearance;
+@@ -30,6 +31,9 @@ public class WorkflowState : BaseObject, IStringLookupSource
+     public virtual int? WaitMinutes { get; set; }
+     /// <summary>Subject members locked in this state, joined with <see cref="StringLookup.Separator"/> (member names cannot contain it).</summary>
+     [EditorAlias(StringLookup.Multi)] public virtual string? LockedMembers { get; set; }
++    /// <summary>Where the canvas draws the state (CARD-3656); null until something on the canvas is placed. The engine never sees it.</summary>
++    [Browsable(false)] public virtual int? CanvasX { get; set; }
++    [Browsable(false)] public virtual int? CanvasY { get; set; }
+ 
+     [Aggregated] public virtual IList<WorkflowEffect> Effects { get; set; } = new ObservableCollection<WorkflowEffect>();
+ 
+diff --git a/src/XafStateless.Module/Controllers/DefinitionController.cs b/src/XafStateless.Module/Controllers/DefinitionController.cs
+index 9277053..aff0089 100644
+--- a/src/XafStateless.Module/Controllers/DefinitionController.cs
++++ b/src/XafStateless.Module/Controllers/DefinitionController.cs
+@@ -82,7 +82,8 @@ public sealed class DefinitionController : ObjectViewController<DetailView, Work
+     /// <summary>Validates the definition as it is on screen, saved or not, and shows the one result everywhere (XSM-027):
+     /// Publish and Dry run are enabled only when it is valid (the tooltip names the first finding), each state's problem
+     /// colors its row in the States list, and the diagram marks the problem states. The service re-validates on Publish and
+-    /// Dry run regardless. Edits saved in a separate state or transition tab reach this view when it refreshes.</summary>
++    /// Dry run regardless. The parts' popups edit in this view's object space (<see cref="DefinitionPartController"/>), so their
++    /// edits arrive here too.</summary>
+     void Revalidate()
+     {
+         if (validating) { again = true; return; }
+diff --git a/src/XafStateless.Module/Controllers/DefinitionPartController.cs b/src/XafStateless.Module/Controllers/DefinitionPartController.cs
+new file mode 100644
+index 0000000..8fbb4a6
+--- /dev/null
++++ b/src/XafStateless.Module/Controllers/DefinitionPartController.cs
+@@ -0,0 +1,92 @@
++using DevExpress.ExpressApp;
++using DevExpress.ExpressApp.Actions;
++using DevExpress.ExpressApp.SystemModule;
++using XafStateless.Module.BusinessObjects;
++
++namespace XafStateless.Module.Controllers;
++
++/// <summary>On a definition's view, its parts (states, transitions, effects, rule sets and their rows) open in a popup on the
++/// definition's own object space, from the lists and from the canvas alike (CARD-3656). XAF's default is a tab with its own
++/// DbContext: that one cannot see unsaved parts, and its save makes the definition's own pending save a lost race.
++/// Edits apply at once, as in the definition's own fields; the definition's Save stores them, leaving without it discards them.</summary>
++public sealed class DefinitionPartController : ViewController<ListView>
++{
++    static readonly Type[] Parts =
++        [typeof(WorkflowState), typeof(WorkflowTransition), typeof(WorkflowEffect), typeof(WorkflowRuleSet), typeof(WorkflowRuleParam), typeof(WorkflowRule)];
++
++    NewObjectViewController? newObject;
++    ListViewProcessCurrentObjectController? open;
++
++    public DefinitionPartController() => TargetViewNesting = Nesting.Nested;
++
++    /// <summary>The definition whose root view owns <paramref name="os"/>; null when the part is shown anywhere else.</summary>
++    static WorkflowDefinition? Definition(IObjectSpace os) => (os.Owner as DetailView)?.CurrentObject as WorkflowDefinition;
++
++    protected override void OnActivated()
++    {
++        base.OnActivated();
++        if (!Parts.Contains(View.ObjectTypeInfo.Type)) return;
++        newObject = Frame.GetController<NewObjectViewController>();
++        open = Frame.GetController<ListViewProcessCurrentObjectController>();
++        if (newObject != null)
++        {
++            newObject.ObjectCreating += NewObject_ObjectCreating;
++            newObject.NewObjectAction.Execute += NewObject_Execute;   // after the controller's own handler, which creates the view
++        }
++        if (open != null) open.CustomProcessSelectedItem += Open_CustomProcessSelectedItem;
++    }
++
++    protected override void OnDeactivated()
++    {
++        if (newObject != null)
++        {
++            newObject.ObjectCreating -= NewObject_ObjectCreating;
++            newObject.NewObjectAction.Execute -= NewObject_Execute;
++        }
++        if (open != null) open.CustomProcessSelectedItem -= Open_CustomProcessSelectedItem;
++        (newObject, open) = (null, null);
++        base.OnDeactivated();
++    }
++
++    void NewObject_ObjectCreating(object? sender, ObjectCreatingEventArgs e)
++    {
++        if (Definition(ObjectSpace) == null || e.ObjectSpace == ObjectSpace) return;
++        e.ObjectSpace.Dispose();   // the one XAF made for a tab
++        e.ObjectSpace = ObjectSpace;
++    }
++
++    void NewObject_Execute(object? sender, SingleChoiceActionExecuteEventArgs e)
++    {
++        if (e.ShowViewParameters.CreatedView is DetailView view && view.ObjectSpace == ObjectSpace) AsPopup(Application, e.ShowViewParameters);
++    }
++
++    void Open_CustomProcessSelectedItem(object? sender, CustomProcessListViewSelectedItemEventArgs e)
++    {
++        if (Definition(ObjectSpace) == null || e.InnerArgs.CurrentObject is not { } part) return;
++        e.Handled = true;
++        Show(Application, View, part, e.InnerArgs.ShowViewParameters);
++    }
++
++    /// <summary>Opens <paramref name="part"/> in the popup; <paramref name="source"/> is a view on the definition's object space.</summary>
++    public static void Show(XafApplication application, View source, object part, ShowViewParameters parameters)
++    {
++        parameters.CreatedView = application.CreateDetailView(source.ObjectSpace, part, source);   // same object space: not a root view
++        AsPopup(application, parameters);
++    }
++
++    static void AsPopup(XafApplication application, ShowViewParameters parameters)
++    {
++        var view = parameters.CreatedView;
++        if (Definition(view.ObjectSpace)?.State != DefinitionState.Draft)
++        {
++            view.AllowEdit["NotDraft"] = false;
++            view.AllowDelete["NotDraft"] = false;
++        }
++        var dialog = application.CreateController<DialogController>();
++        dialog.SaveOnAccept = false;
++        dialog.AcceptAction.Caption = "Close";
++        dialog.CancelAction.Active["EditsApplyAtOnce"] = false;
++        parameters.Controllers.Add(dialog);
++        parameters.TargetWindow = TargetWindow.NewModalWindow;
++    }
++}
+diff --git a/src/XafStateless.Module/Controllers/DefinitionReferenceController.cs b/src/XafStateless.Module/Controllers/DefinitionReferenceController.cs
+new file mode 100644
+index 0000000..2e6ffeb
+--- /dev/null
++++ b/src/XafStateless.Module/Controllers/DefinitionReferenceController.cs
+@@ -0,0 +1,36 @@
++using DevExpress.ExpressApp;
++using XafStateless.Module.BusinessObjects;
++using XafStateless.Module.Services;
++
++namespace XafStateless.Module.Controllers;
++
++/// <summary>Transitions and the initial state refer to a state by its key: when a state of the draft on screen is renamed or
++/// deleted, in a form or on the canvas, they follow (CARD-3656).</summary>
++public sealed class DefinitionReferenceController : ObjectViewController<DetailView, WorkflowDefinition>
++{
++    protected override void OnActivated()
++    {
++        base.OnActivated();
++        ObjectSpace.ObjectChanged += ObjectSpace_ObjectChanged;
++        ObjectSpace.ObjectDeleted += ObjectSpace_ObjectDeleted;
++    }
++
++    protected override void OnDeactivated()
++    {
++        ObjectSpace.ObjectChanged -= ObjectSpace_ObjectChanged;
++        ObjectSpace.ObjectDeleted -= ObjectSpace_ObjectDeleted;
++        base.OnDeactivated();
++    }
++
++    void ObjectSpace_ObjectChanged(object? sender, ObjectChangedEventArgs e)
++    {
++        if (e.Object is WorkflowState s && e.PropertyName == nameof(WorkflowState.Key) && ViewCurrentObject is { } d && s.Definition == d)
++            DefinitionEdit.Renamed(ObjectSpace, d, s, e.OldValue as string);
++    }
++
++    void ObjectSpace_ObjectDeleted(object? sender, ObjectsManipulatingEventArgs e)
++    {
++        if (ViewCurrentObject is not { } d) return;
++        foreach (var s in e.Objects.OfType<WorkflowState>().ToList()) DefinitionEdit.Deleted(ObjectSpace, d, s);
++    }
++}
+diff --git a/src/XafStateless.Module/Services/DefinitionEdit.cs b/src/XafStateless.Module/Services/DefinitionEdit.cs
+new file mode 100644
+index 0000000..a3c4a24
+--- /dev/null
++++ b/src/XafStateless.Module/Services/DefinitionEdit.cs
+@@ -0,0 +1,204 @@
++using DevExpress.ExpressApp;
++using XafStateless.Engine;
++using XafStateless.Module.BusinessObjects;
++
++namespace XafStateless.Module.Services;
++
++/// <summary>The canvas's edits of a draft (CARD-3656), each on the entities in the view's object space and nothing committed:
++/// Save, validation and <see cref="DefinitionGuard"/> work as for a form edit. Every operation refuses a definition that is not
++/// a Draft. <see cref="Renamed"/> and <see cref="Deleted"/> also follow the forms' edits (<c>DefinitionReferenceController</c>).</summary>
++public static class DefinitionEdit
++{
++    const int Limit = 100_000;   // a position from the browser: kept where the canvas can still show it
++
++    public static WorkflowState AddState(IObjectSpace os, WorkflowDefinition d, int x, int y)
++    {
++        RequireDraft(d);
++        KeepPositions(os, d);
++        var keys = States(os, d).Select(s => s.Key).ToHashSet();
++        var state = os.CreateObject<WorkflowState>();
++        (state.Key, state.Caption, state.Kind) = (Unique("state", keys, "-"), "New state", StateKind.Manual);
++        (state.CanvasX, state.CanvasY) = (Clamp(x), Clamp(y));
++        d.States.Add(state);
++        if (string.IsNullOrEmpty(d.InitialStateKey)) d.InitialStateKey = state.Key;
++        return state;
++    }
++
++    public static void Move(IObjectSpace os, WorkflowDefinition d, WorkflowState state, int x, int y)
++    {
++        RequireDraft(d);
++        KeepPositions(os, d);
++        (state.CanvasX, state.CanvasY) = (Clamp(x), Clamp(y));
++    }
++
++    /// <summary>A transition with an action name that is free on <paramref name="from"/> (a duplicate is a validation error), ranked last.</summary>
++    public static WorkflowTransition Connect(IObjectSpace os, WorkflowDefinition d, WorkflowState from, WorkflowState to)
++    {
++        RequireDraft(d);
++        var siblings = Transitions(os, d).Where(t => t.FromKey == from.Key).ToList();
++        var transition = os.CreateObject<WorkflowTransition>();
++        (transition.FromKey, transition.ToKey) = (from.Key, to.Key);
++        (transition.Trigger, transition.Order) = (Unique("Next", Triggers(siblings), " "), siblings.Count == 0 ? 0 : siblings.Max(t => t.Order) + 1);
++        d.Transitions.Add(transition);
++        return transition;
++    }
++
++    /// <summary>Moves the end of <paramref name="transition"/> to another state.</summary>
++    public static void Reconnect(WorkflowDefinition d, WorkflowTransition transition, WorkflowState to)
++    {
++        RequireDraft(d);
++        transition.ToKey = to.Key;
++    }
++
++    /// <summary>Deletes a state (with its transitions) or a transition.</summary>
++    public static void Delete(IObjectSpace os, WorkflowDefinition d, object part)
++    {
++        RequireDraft(d);
++        if (part is WorkflowState s)
++        {
++            Remove(os, d.States, s);
++            Deleted(os, d, s);
++        }
++        else if (part is WorkflowTransition t) Remove(os, d.Transitions, t);
++    }
++
++    /// <summary>As XAF's own Delete on a nested list: out of the object space and out of the collection, which the list shows.</summary>
++    static void Remove<T>(IObjectSpace os, IList<T> parts, T part) where T : class
++    {
++        os.Delete(part);
++        parts.Remove(part);
++    }
++
++    public static void SetInitial(WorkflowDefinition d, WorkflowState state)
++    {
++        RequireDraft(d);
++        d.InitialStateKey = state.Key;
++    }
++
++    /// <summary>After a state's key changed: its transitions and the initial state follow. Not when the new key is empty or
++    /// either key belongs to another state: the references could then no longer be told apart (validation reports it).</summary>
++    public static void Renamed(IObjectSpace os, WorkflowDefinition d, WorkflowState state, string? oldKey)
++    {
++        var newKey = state.Key;
++        if (d.State != DefinitionState.Draft || string.IsNullOrWhiteSpace(oldKey) || string.IsNullOrWhiteSpace(newKey) || oldKey == newKey) return;
++        if (States(os, d).Any(s => s != state && (s.Key == newKey || s.Key == oldKey))) return;
++        foreach (var t in Transitions(os, d))
++        {
++            if (t.FromKey == oldKey) t.FromKey = newKey;
++            if (t.ToKey == oldKey) t.ToKey = newKey;
++        }
++        if (d.InitialStateKey == oldKey) d.InitialStateKey = newKey;
++    }
++
++    /// <summary>After a state was deleted: its transitions go, and it is no longer the initial state. Not while another state
++    /// has the same key: the transitions may be that one's.</summary>
++    public static void Deleted(IObjectSpace os, WorkflowDefinition d, WorkflowState state)
++    {
++        if (d.State != DefinitionState.Draft || !DefinitionMapper.Live(os, d)) return;
++        if (States(os, d).Any(s => s != state && s.Key == state.Key)) return;
++        foreach (var t in Transitions(os, d).Where(t => t.FromKey == state.Key || t.ToKey == state.Key).ToList()) Remove(os, d.Transitions, t);
++        if (d.InitialStateKey == state.Key) d.InitialStateKey = "";
++    }
++
++    public static IEnumerable<WorkflowState> States(IObjectSpace os, WorkflowDefinition d) => d.States.Where(s => DefinitionMapper.Live(os, s));
++
++    public static IEnumerable<WorkflowTransition> Transitions(IObjectSpace os, WorkflowDefinition d) => d.Transitions.Where(t => DefinitionMapper.Live(os, t));
++
++    /// <summary>Where each live state is drawn: as stored, else laid out; states without a position go below those that have one.</summary>
++    public static Dictionary<WorkflowState, (int X, int Y)> Positions(IObjectSpace os, WorkflowDefinition d)
++    {
++        var states = States(os, d).ToList();
++        var result = states.Where(s => s is { CanvasX: not null, CanvasY: not null }).ToDictionary(s => s, s => (s.CanvasX!.Value, s.CanvasY!.Value));
++        if (result.Count == states.Count) return result;
++        var top = result.Count == 0 ? 0 : result.Values.Max(p => p.Item2) + DefinitionLayout.RowHeight;
++        foreach (var (state, (x, y)) in DefinitionLayout.Arrange(states, Transitions(os, d).ToList(), d.InitialStateKey, s => !result.ContainsKey(s)).ToList())
++            result[state] = (x, top + y);
++        return result;
++    }
++
++    /// <summary>Stores every state's drawn position, so that placing one does not move the others.</summary>
++    static void KeepPositions(IObjectSpace os, WorkflowDefinition d)
++    {
++        foreach (var (state, (x, y)) in Positions(os, d))
++            if (state.CanvasX != x || state.CanvasY != y) (state.CanvasX, state.CanvasY) = (x, y);
++    }
++
++    static void RequireDraft(WorkflowDefinition d)
++    {
++        if (d.State != DefinitionState.Draft) throw new UserFriendlyException($"'{d.Name}' v{d.Version} is {d.State}; only a draft can be edited.");
++    }
++
++    static HashSet<string> Triggers(IEnumerable<WorkflowTransition> transitions) => transitions.Select(t => t.Trigger ?? "").ToHashSet();
++
++    static string Unique(string name, HashSet<string> taken, string separator)
++    {
++        if (!taken.Contains(name)) return name;
++        for (var i = 2; ; i++) if (!taken.Contains($"{name}{separator}{i}")) return $"{name}{separator}{i}";
++    }
++
++    static int Clamp(int v) => Math.Clamp(v, -Limit, Limit);
++}
++
++/// <summary>Arranges states in columns, left to right: a state stands one column after the last state that leads to it, not
++/// counting the transitions that lead back. States the initial one cannot reach start a block of their own below.</summary>
++static class DefinitionLayout
++{
++    public const int ColumnWidth = 260, RowHeight = 120;
++
++    public static Dictionary<WorkflowState, (int X, int Y)> Arrange(IReadOnlyList<WorkflowState> states, IReadOnlyList<WorkflowTransition> transitions,
++        string? initialKey, Func<WorkflowState, bool> include)
++    {
++        var byKey = states.Where(s => !string.IsNullOrEmpty(s.Key)).GroupBy(s => s.Key).ToDictionary(g => g.Key, g => g.First());   // a draft may hold duplicates
++        var next = states.ToDictionary(s => s, s => byKey.GetValueOrDefault(s.Key ?? "") != s ? [] : transitions.Where(t => t.FromKey == s.Key)
++            .OrderBy(t => t.Order).Select(t => byKey.GetValueOrDefault(t.ToKey ?? "")).OfType<WorkflowState>().Distinct().ToList());
++
++        var result = new Dictionary<WorkflowState, (int, int)>();
++        var seen = new HashSet<WorkflowState>();
++        var top = 0;
++        foreach (var root in states.OrderBy(s => s.Key == initialKey ? 0 : 1))
++        {
++            if (seen.Contains(root)) continue;
++            var (order, forward) = Walk(root, next, seen);
++            var column = order.ToDictionary(s => s, _ => 0);
++            foreach (var s in order) foreach (var to in forward[s]) column[to] = Math.Max(column[to], column[s] + 1);
++            var rows = 0;
++            foreach (var group in order.Where(include).GroupBy(s => column[s]))
++            {
++                var row = 0;
++                foreach (var s in group) result[s] = (group.Key * ColumnWidth, top + row++ * RowHeight);
++                rows = Math.Max(rows, row);
++            }
++            top += rows * RowHeight;
++        }
++        return result;
++    }
++
++    /// <summary>The unseen states reachable from <paramref name="root"/>, each before every state it leads to, and those forward steps.
++    /// Iterative: the depth is the length of a user's workflow.</summary>
++    static (List<WorkflowState> Order, Dictionary<WorkflowState, List<WorkflowState>> Forward) Walk(
++        WorkflowState root, Dictionary<WorkflowState, List<WorkflowState>> next, HashSet<WorkflowState> seen)
++    {
++        var order = new List<WorkflowState>();
++        var forward = new Dictionary<WorkflowState, List<WorkflowState>>();
++        var open = new HashSet<WorkflowState>();   // on the path from the root: a step to one of these leads back
++        var path = new Stack<(WorkflowState State, int Next)>([(root, 0)]);
++        seen.Add(root); open.Add(root); forward[root] = [];
++        while (path.TryPop(out var at))
++        {
++            if (at.Next == next[at.State].Count)
++            {
++                open.Remove(at.State);
++                order.Add(at.State);
++                continue;
++            }
++            path.Push((at.State, at.Next + 1));
++            var to = next[at.State][at.Next];
++            if (open.Contains(to)) continue;
++            if (seen.Add(to)) { open.Add(to); forward[to] = []; path.Push((to, 0)); }
++            else if (!forward.ContainsKey(to)) continue;   // in an earlier block
++            forward[at.State].Add(to);
++        }
++        order.Reverse();
++        return (order, forward);
++    }
++}
+diff --git a/src/XafStateless.Module/Services/DefinitionMapper.cs b/src/XafStateless.Module/Services/DefinitionMapper.cs
+index 980f897..cf65c96 100644
+--- a/src/XafStateless.Module/Services/DefinitionMapper.cs
++++ b/src/XafStateless.Module/Services/DefinitionMapper.cs
+@@ -10,7 +10,7 @@ public static class DefinitionMapper
+     /// <paramref name="os"/>, children marked for deletion in it are left out (a live, unsaved editing session).</summary>
+     public static WorkflowDef ToDef(WorkflowDefinition d, IObjectSpace? os = null)
+     {
+-        bool Live(object o) => os == null || !(os.IsObjectToDelete(o) || os.IsDeletedObject(o));   // before a commit only IsObjectToDelete is set
++        bool Live(object o) => os == null || DefinitionMapper.Live(os, o);
+         // A cleared editor leaves null in a required text; the engine gets "" and reports it, never a null (XSM-027).
+         static string Req(string? s) => s ?? "";
+         return new(Req(d.Name), d.Version, Req(d.InitialStateKey),
+@@ -68,6 +68,9 @@ public static class DefinitionMapper
+         return d;
+     }
+ 
++    /// <summary>False for an object deleted in <paramref name="os"/>, committed or not (before a commit only IsObjectToDelete is set).</summary>
++    internal static bool Live(IObjectSpace os, object o) => !(os.IsObjectToDelete(o) || os.IsDeletedObject(o));
++
+     internal static string? Opt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+ 
+     /// <summary>A <see cref="StringLookup.Separator"/>-joined member list -> its names (blanks dropped).</summary>
+diff --git a/src/XafStateless.Module/Services/DefinitionService.cs b/src/XafStateless.Module/Services/DefinitionService.cs
+index e2f47f4..bc35731 100644
+--- a/src/XafStateless.Module/Services/DefinitionService.cs
++++ b/src/XafStateless.Module/Services/DefinitionService.cs
+@@ -46,6 +46,7 @@ public sealed class DefinitionService(DefinitionStore store, WorkflowActionCatal
+         {
+             var state = os.CreateObject<WorkflowState>();
+             (state.Key, state.Caption, state.Kind, state.TaskRole, state.WaitMinutes, state.LockedMembers) = (s.Key, s.Caption, s.Kind, s.TaskRole, s.WaitMinutes, s.LockedMembers);
++            (state.CanvasX, state.CanvasY) = (s.CanvasX, s.CanvasY);
+             foreach (var e in s.Effects)
+             {
+                 var effect = os.CreateObject<WorkflowEffect>();
+diff --git a/tests/XafStateless.E2E/CanvasScriptTests.cs b/tests/XafStateless.E2E/CanvasScriptTests.cs
+new file mode 100644
+index 0000000..700028d
+--- /dev/null
++++ b/tests/XafStateless.E2E/CanvasScriptTests.cs
+@@ -0,0 +1,130 @@
++using Microsoft.Playwright;
++using Microsoft.Playwright.NUnit;
++
++namespace XafStateless.E2E;
++
++/// <summary>The shipped canvas.js on a blank page (CARD-3656), so it needs no demo: texts draw as text, arrows between the
++/// same steps stay apart, and zoom, pan and a cancelled click report no edit.</summary>
++public class CanvasScriptTests : PageTest
++{
++    const string Origin = "http://canvas.test/", Markup = "<img src=//example.invalid/x.png>";
++    readonly List<string> requests = [];
++
++    static string Script()
++    {
++        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
++            if (File.Exists(Path.Combine(dir.FullName, "XafStateless.slnx")))
++                return File.ReadAllText(Path.Combine(dir.FullName, "src", "XafStateless.Blazor", "wwwroot", "canvas.js"));
++        throw new InvalidOperationException("XafStateless.slnx not found above " + AppContext.BaseDirectory);
++    }
++
++    static object Node(string id, int x, int y, string? caption = null) =>
++        new { id, caption = caption ?? id, kind = "Manual", x, y, initial = id == "a", problem = (string?)null, fill = "#e3f2fd", stroke = "#1e88e5", color = "#0d2a4a" };
++
++    static object Edge(string id, string from, string to, string? label = null) => new { id, from, to, label = label ?? id };
++
++    async Task Draw(object graph)
++    {
++        requests.Clear();
++        await Page.RouteAsync("**/*", async route =>
++        {
++            if (route.Request.Url == Origin)
++                await route.FulfillAsync(new()
++                {
++                    ContentType = "text/html",
++                    Body = "<!doctype html><style>#c{position:relative;width:900px;height:460px;overflow:hidden}.layer,.node,svg{position:absolute;left:0;top:0}"
++                        + ".layer{transform-origin:0 0}svg{width:1px;height:1px;overflow:visible}.node{width:180px;height:60px;box-sizing:border-box}"
++                        + ".hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke}</style><div id=c></div>",
++                });
++            else if (route.Request.Url == Origin + "canvas.js") await route.FulfillAsync(new() { ContentType = "text/javascript", Body = Script() });
++            else { requests.Add(route.Request.Url); await route.AbortAsync(); }
++        });
++        await Page.GotoAsync(Origin);
++        await Page.EvaluateAsync("""
++            async graph => {
++                window.calls = [];
++                const { create } = await import("/canvas.js");
++                window.canvas = create(document.getElementById("c"), { invokeMethodAsync: async (...a) => { window.calls.push(a); } });
++                window.canvas.render(graph, null);
++            }
++            """, graph);
++    }
++
++    Task<string[]> Calls() => Page.EvaluateAsync<string[]>("() => window.calls.map(c => c[0])");
++
++    [Test]
++    public async Task Markup_draws_as_text()
++    {
++        await Draw(new { nodes = new[] { Node("a", 0, 0, Markup), Node("b", 300, 0) }, edges = new[] { Edge("e", "a", "b", Markup) }, readOnly = false });
++        await Expect(Page.Locator(".node .caption").First).ToHaveTextAsync(Markup);
++        await Expect(Page.Locator(".edge text")).ToHaveTextAsync(Markup);
++        await Expect(Page.Locator("#c img")).ToHaveCountAsync(0);
++        Assert.That(requests, Is.Empty);
++    }
++
++    [Test]
++    public async Task Arrows_between_the_same_steps_are_drawn_apart()
++    {
++        // Two forward, two back, two to itself; and the same between steps above each other.
++        string[][] pairs = [["a", "b"], ["a", "b"], ["b", "a"], ["b", "a"], ["a", "a"], ["a", "a"], ["a", "c"], ["a", "c"], ["c", "a"], ["c", "a"]];
++        await Draw(new
++        {
++            nodes = new[] { Node("a", 0, 0), Node("b", 300, 0), Node("c", 0, 240) },
++            edges = pairs.Select((p, i) => Edge($"e{i}", p[0], p[1])).ToArray(),
++            readOnly = true,
++        });
++        await Expect(Page.Locator(".edge")).ToHaveCountAsync(pairs.Length);
++        var labels = await Page.EvaluateAsync<float[][]>("() => [...document.querySelectorAll('.edge text')].map(t => [+t.getAttribute('x'), +t.getAttribute('y')])");
++        for (var i = 0; i < labels.Length; i++)
++            for (var j = 0; j < i; j++)
++                Assert.That(Math.Abs(labels[i][0] - labels[j][0]) + Math.Abs(labels[i][1] - labels[j][1]), Is.GreaterThan(14), $"labels of e{i} and e{j}");
++    }
++
++    [Test]
++    public async Task Looking_around_edits_nothing_and_a_read_only_workflow_stays_put()
++    {
++        await Draw(new { nodes = new[] { Node("a", 0, 0), Node("b", 300, 0) }, edges = new[] { Edge("e", "a", "b") }, readOnly = true });
++        var canvas = (await Page.Locator("#c").BoundingBoxAsync())!;
++        Task<float> Scale() => Page.EvaluateAsync<float>("() => document.querySelector('.node').getBoundingClientRect().width / 180");
++        var scale = await Scale();
++
++        await Page.Mouse.MoveAsync(canvas.X + 20, canvas.Y + 20);
++        await Page.Mouse.WheelAsync(0, -200);
++        Assert.That(await Scale(), Is.EqualTo(scale).Within(0.01), "a plain wheel scrolls the page");
++        await Page.Keyboard.DownAsync("Control");
++        await Page.Mouse.WheelAsync(0, -200);
++        await Page.Keyboard.UpAsync("Control");
++        await DemoTest.Until("Ctrl + wheel zooms in", async () => await Scale() > scale * 1.2);
++        await Page.EvaluateAsync("() => window.canvas.fit()");
++        Assert.That(await Scale(), Is.EqualTo(scale).Within(0.01));
++
++        var x = (await Page.Locator(".node").First.BoundingBoxAsync())!.X;   // pan
++        await Page.Mouse.DownAsync();
++        await Page.Mouse.MoveAsync(canvas.X + 80, canvas.Y + 20, new() { Steps = 4 });
++        await Page.Mouse.UpAsync();
++        Assert.That((await Page.Locator(".node").First.BoundingBoxAsync())!.X, Is.EqualTo(x + 60).Within(1));
++
++        await Page.Locator(".node").First.DragToAsync(Page.Locator(".node").Last);
++        await Page.Keyboard.PressAsync("Delete");
++        await Page.Keyboard.PressAsync("ArrowRight");
++        Assert.That(await Calls(), Is.All.EqualTo("OnSelect"));
++        await Page.Keyboard.PressAsync("Enter");
++        Assert.That(await Calls(), Has.Some.EqualTo("OnOpen"));
++    }
++
++    [Test]
++    public async Task A_render_during_a_drag_waits_for_its_end()
++    {
++        var graph = new { nodes = new[] { Node("a", 0, 0), Node("b", 300, 0) }, edges = new[] { Edge("e", "a", "b") }, readOnly = false };
++        await Draw(graph);
++        var box = (await Page.Locator(".node").First.BoundingBoxAsync())!;
++        await Page.Mouse.MoveAsync(box.X + 40, box.Y + 20);
++        await Page.Mouse.DownAsync();
++        await Page.Mouse.MoveAsync(box.X + 40, box.Y + 100, new() { Steps = 4 });
++        await Page.EvaluateAsync("graph => window.canvas.render(graph, null)", graph);
++        Assert.That((await Page.Locator(".node").First.BoundingBoxAsync())!.Y, Is.EqualTo(box.Y + 80).Within(2));
++        await Page.Mouse.UpAsync();
++        Assert.That(await Calls(), Is.EqualTo(new[] { "OnSelect", "OnMove" }));
++        Assert.That(await Page.EvaluateAsync<int>("() => window.calls.at(-1)[3]"), Is.EqualTo(80).Within(2));
++    }
++}
+diff --git a/tests/XafStateless.E2E/CanvasTests.cs b/tests/XafStateless.E2E/CanvasTests.cs
+new file mode 100644
+index 0000000..d414cc6
+--- /dev/null
++++ b/tests/XafStateless.E2E/CanvasTests.cs
+@@ -0,0 +1,155 @@
++using System.Text.RegularExpressions;
++using Microsoft.Playwright;
++
++namespace XafStateless.E2E;
++
++/// <summary>The graphical designer (CARD-3656) in the running demo: a workflow drawn, configured, saved and published on one
++/// screen, with no tab opened and no Refresh.</summary>
++public class CanvasTests : DemoTest
++{
++    ILocator Canvas => Page.Locator(".xafstateless-canvas:visible");
++    ILocator Design => Page.GetByRole(AriaRole.Tab, new() { Name = "Design", Exact = true });   // XAF reopens the user's last tab
++    ILocator Step(string caption) => Canvas.Locator(".node").Filter(new() { HasTextString = caption });
++    ILocator Action(string label) => Canvas.GetByRole(AriaRole.Button, new() { NameRegex = new Regex($"^Action {label}:") });
++    ILocator Tool(string name) => Page.GetByRole(AriaRole.Toolbar, new() { Name = "Designer" }).GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
++
++    async Task AddStep(string key, string caption, string? kind = null)
++    {
++        await Tool("Add step").ClickAsync();
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync(key);
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync(caption);
++        if (kind != null) await Pick(Page, "Kind", kind);
++        if (kind == "Task") await Pick(Page, "Task Role", "Approvers");
++        await ClosePopup(Page);
++        await Expect(Step(caption)).ToBeVisibleAsync();
++    }
++
++    async Task<(float X, float Y)> Centre(ILocator l)
++    {
++        LocatorBoundingBoxResult? b = null;
++        await Until("the element has a place", async () => (b = await l.BoundingBoxAsync()) != null);   // null while a redraw replaces it
++        return (b!.X + b.Width / 2, b.Y + b.Height / 2);
++    }
++
++    async Task Drag(ILocator from, (float X, float Y) to)
++    {
++        var (x, y) = await Centre(from);
++        await Page.Mouse.MoveAsync(x, y);
++        await Page.Mouse.DownAsync();
++        await Page.Mouse.MoveAsync(to.X, to.Y, new() { Steps = 8 });
++        await Page.Mouse.UpAsync();
++    }
++
++    async Task Connect(string from, string to) => await Drag(Step(from).Locator(".port"), await Centre(Step(to)));
++
++    [Test]
++    public async Task A_workflow_is_drawn_configured_and_published_on_one_screen()
++    {
++        SetDefaultExpectTimeout(S.TimeoutMs);
++        await LogIn(Page, S.Designer);
++        await CloseAllTabs(Page);
++        await Nav(Page, "Workflow", "Workflow Definition");
++        await Button(Page, "New").ClickAsync();
++        var name = $"draw-{Guid.NewGuid():N}"[..16];
++        await Page.GetByRole(AriaRole.Textbox, new() { Name = "Name*" }).FillAsync(name);
++        await Pick(Page, "Target Type Name*", "Purchase Request");
++        await Design.ClickAsync();
++        var tabs = Page.GetByRole(AriaRole.Main).GetByRole(AriaRole.Button, new() { NameRegex = new Regex("close", RegexOptions.IgnoreCase) });
++        var openTabs = await tabs.CountAsync();
++
++        try
++        {
++            await AddStep("draft", "Draft");
++            await Expect(Canvas.GetByRole(AriaRole.Button, new() { Name = "Step Draft, Manual, initial step" })).ToBeVisibleAsync();
++            await AddStep("review", "Review", "Task");
++            await AddStep("done", "Done", "Final");
++            await Tool("Fit").ClickAsync();
++            await Expect(Button(Page, "Publish")).ToBeDisabledAsync();   // nothing connected yet
++            await Expect(Canvas.Locator(".node.problem")).Not.ToHaveCountAsync(0);
++
++            await Connect("Draft", "Review");
++            await Expect(Action("Next")).ToHaveCountAsync(1);
++            await Connect("Review", "Done");
++            await Connect("Review", "Draft");
++            await Expect(Action("Next 2")).ToHaveAttributeAsync("aria-label", "Action Next 2: Review to Draft");
++            await Connect("Review", "Review");
++            await Expect(Action("Next 3")).ToHaveAttributeAsync("aria-label", "Action Next 3: Review to Review");
++
++            // Configure an action from the canvas.
++            await Canvas.GetByRole(AriaRole.Button, new() { Name = "Action Next: Draft to Review" }).Locator("text").DblClickAsync();
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Action name*" }).FillAsync("Submit");
++            await ClosePopup(Page);
++            await Expect(Action("Submit")).ToHaveCountAsync(1);
++            await Shot(Page, "30-canvas-drawn");
++
++            // The lists show the same, unsaved.
++            await Page.GetByRole(AriaRole.Tab, new() { Name = "States", Exact = true }).ClickAsync();
++            await Expect(Row(Page, "Review", "Approvers")).ToBeVisibleAsync();
++            await Page.GetByRole(AriaRole.Tab, new() { Name = "Transitions", Exact = true }).ClickAsync();
++            await Expect(Row(Page, "draft", "Submit")).ToBeVisibleAsync();
++            await Design.ClickAsync();
++
++            // Move the end of an action to another step, and remove it with the keyboard.
++            await Action("Next 3").Locator("text").ClickAsync();
++            await Drag(Canvas.Locator("[data-end]"), await Centre(Step("Done")));
++            await Expect(Action("Next 3")).ToHaveAttributeAsync("aria-label", "Action Next 3: Review to Done");
++            await Action("Next 3").FocusAsync();
++            await Page.Keyboard.PressAsync("Delete");
++            await Expect(Action("Next 3")).ToHaveCountAsync(0);
++
++            // Moving one step leaves the others where they are.
++            var before = (Draft: await Centre(Step("Draft")), Done: await Centre(Step("Done")));
++            await Drag(Step("Done").Locator(".caption"), (before.Done.X, before.Done.Y + 90));
++            await Until("Done moved", async () => Math.Abs((await Centre(Step("Done"))).Y - before.Done.Y - 90) < 15);
++            Assert.That((await Centre(Step("Draft"))).X, Is.EqualTo(before.Draft.X).Within(1));
++            await Step("Done").FocusAsync();
++            await Page.Keyboard.PressAsync("ArrowDown");
++            var place = await Step("Done").EvaluateAsync<string>("e => e.style.left + ' ' + e.style.top");
++
++            // Renaming a key in the popup keeps the arrows.
++            await Step("Review").DblClickAsync();
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync("check");
++            await ClosePopup(Page);
++            await Expect(Action("Submit")).ToHaveAttributeAsync("aria-label", "Action Submit: Draft to Review");
++
++            await Expect(Button(Page, "Publish")).ToBeEnabledAsync();
++            Assert.That(await tabs.CountAsync(), Is.EqualTo(openTabs), "no tab was opened on the way");
++            await Button(Page, "Publish").ClickAsync();
++            await Expect(Alert(Page, $"'{name}' v1 published.")).ToBeVisibleAsync();
++
++            // Published: it draws as stored, opens read-only and cannot be edited.
++            await Expect(Tool("Add step")).ToHaveCountAsync(0);
++            await Expect(Canvas.Locator(".port")).ToHaveCountAsync(0);
++            await Refresh(Page);
++            await Expect(Step("Done")).ToBeVisibleAsync();
++            Assert.That(await Step("Done").EvaluateAsync<string>("e => e.style.left + ' ' + e.style.top"), Is.EqualTo(place));
++            await Step("Review").DblClickAsync();
++            await Expect(Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" })).ToHaveValueAsync("check");
++            await Expect(Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" })).Not.ToBeEditableAsync();
++            await Shot(Page, "31-published-popup");
++            await ClosePopup(Page);
++            await Page.EvaluateAsync("() => document.body.classList.add('dxbl-theme-dark')");
++            await Canvas.ScreenshotAsync(new() { Path = ShotPath("32-canvas-dark"), Animations = ScreenshotAnimations.Disabled });
++        }
++        catch { await Shot(Page, "zz-canvas-failed"); throw; }
++    }
++
++    [Test]
++    public async Task An_existing_workflow_is_laid_out_and_survives_a_tab_switch()
++    {
++        SetDefaultExpectTimeout(S.TimeoutMs);
++        await LogIn(Page, S.Designer);
++        await CloseAllTabs(Page);
++        await Nav(Page, "Workflow", "Workflow Definition");
++        await Row(Page, "purchase-request", "1").GetByRole(AriaRole.Gridcell, new() { Name = "purchase-request", Exact = true }).First.ClickAsync();
++        await Design.ClickAsync();
++        await Expect(Canvas.Locator(".node").First).ToBeVisibleAsync();
++        await Expect(Tool("Add step")).ToHaveCountAsync(0);   // Published: read-only
++        var count = await Canvas.Locator(".node").CountAsync();
++        await Canvas.ScreenshotAsync(new() { Path = ShotPath("33-canvas-seeded"), Animations = ScreenshotAnimations.Disabled });
++        await Page.GetByRole(AriaRole.Tab, new() { Name = "States", Exact = true }).ClickAsync();
++        await Expect(Canvas).ToHaveCountAsync(0);
++        await Design.ClickAsync();
++        await Expect(Canvas.Locator(".node")).ToHaveCountAsync(count);
++    }
++}
+diff --git a/tests/XafStateless.E2E/DefinitionPartTests.cs b/tests/XafStateless.E2E/DefinitionPartTests.cs
+new file mode 100644
+index 0000000..8858c53
+--- /dev/null
++++ b/tests/XafStateless.E2E/DefinitionPartTests.cs
+@@ -0,0 +1,75 @@
++using Microsoft.Playwright;
++
++namespace XafStateless.E2E;
++
++/// <summary>On a definition's view its parts open in a popup on the definition's own object space (CARD-3656): unsaved parts
++/// can be opened, edits show on the definition at once, and the definition's Save stores everything.</summary>
++public class DefinitionPartTests : DemoTest
++{
++    [Test]
++    public async Task Unsaved_parts_open_in_a_popup_and_the_definition_saves_them()
++    {
++        SetDefaultExpectTimeout(S.TimeoutMs);
++        await LogIn(Page, S.Designer);
++        await CloseAllTabs(Page);
++        await Nav(Page, "Workflow", "Workflow Definition");
++        await Button(Page, "New").ClickAsync();
++        var name = $"part-{Guid.NewGuid():N}"[..16];
++        await Page.GetByRole(AriaRole.Textbox, new() { Name = "Name*" }).FillAsync(name);
++        await Pick(Page, "Target Type Name*", "Purchase Request");
++
++        try
++        {
++            // A new state on a definition that is itself not saved yet, with an effect on it.
++            await NewPart(Page, "States");
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync("ask");
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync("Ask");
++            await Pick(Page, "Kind", "Task");
++            await Pick(Page, "Task Role", "Approvers");
++            await Shot(Page, "20-part-popup");
++            await Popup(Page).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
++            await Expect(Page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);
++            await Pick(Page, "Target*", "Approvers");
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Value", Exact = true }).FillAsync("Look at {Title}");
++            await Shot(Page, "21-effect-popup");
++            await ClosePopup(Page, 1);
++            await Expect(Popup(Page).GetByRole(AriaRole.Gridcell, new() { Name = "Look at {Title}", Exact = true })).ToBeVisibleAsync();
++            await ClosePopup(Page);
++
++            // The definition shows it, unsaved; it opens again and takes another edit.
++            await Expect(Row(Page, "ask", "Ask")).ToBeVisibleAsync();
++            await Expect(Button(Page, "Save")).ToBeEnabledAsync();
++            await Row(Page, "ask", "Ask").GetByRole(AriaRole.Gridcell, new() { Name = "Ask", Exact = true }).ClickAsync();
++            await Expect(Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" })).ToHaveValueAsync("Ask");
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync("Ask them");
++            await ClosePopup(Page);
++            await Expect(Row(Page, "ask", "Ask them")).ToBeVisibleAsync();
++
++            await NewPart(Page, "Transitions");
++            await Pick(Page, "From Key*", "ask");
++            await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Action name*" }).FillAsync("Again");
++            await Pick(Page, "To Key*", "ask");
++            await ClosePopup(Page);
++            await Expect(Row(Page, "Again", "ask")).ToBeVisibleAsync();
++
++            // One Save stores it all, and the view still works after it.
++            await Button(Page, "Save").ClickAsync();
++            await Expect(Button(Page, "Save")).ToBeDisabledAsync();
++            await Refresh(Page);
++            await Page.GetByRole(AriaRole.Tab, new() { Name = "States", Exact = true }).ClickAsync();
++            await Row(Page, "ask", "Ask them").GetByRole(AriaRole.Gridcell, new() { Name = "ask", Exact = true }).ClickAsync();
++            await Expect(Popup(Page).GetByRole(AriaRole.Combobox, new() { Name = "Task Role" })).ToHaveValueAsync("Approvers");
++            await Expect(Popup(Page).GetByRole(AriaRole.Gridcell, new() { Name = "Look at {Title}", Exact = true })).ToBeVisibleAsync();
++            await ClosePopup(Page);
++
++            // Deleting the state in the list takes its transition along.
++            await Row(Page, "ask", "Ask them").GetByRole(AriaRole.Checkbox).ClickAsync();
++            await Page.GetByRole(AriaRole.Tabpanel, new() { Name = "States" }).GetByRole(AriaRole.Button, new() { Name = "Delete", Exact = true }).ClickAsync();
++            await Popup(Page).GetByRole(AriaRole.Button, new() { NameRegex = new("^(Yes|OK|Delete)$") }).ClickAsync();
++            await Expect(Row(Page, "ask", "Ask them")).ToHaveCountAsync(0);
++            await Page.GetByRole(AriaRole.Tab, new() { Name = "Transitions", Exact = true }).ClickAsync();
++            await Expect(Page.GetByRole(AriaRole.Tabpanel, new() { Name = "Transitions" }).GetByText("No data to display")).ToBeVisibleAsync();
++        }
++        catch { await Shot(Page, "zz-part-failed"); throw; }
++    }
++}
+diff --git a/tests/XafStateless.E2E/DemoTest.cs b/tests/XafStateless.E2E/DemoTest.cs
+new file mode 100644
+index 0000000..c17b78d
+--- /dev/null
++++ b/tests/XafStateless.E2E/DemoTest.cs
+@@ -0,0 +1,213 @@
++using System.Text.RegularExpressions;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Playwright;
++using Microsoft.Playwright.NUnit;
++
++namespace XafStateless.E2E;
++
++public sealed class E2ESettings
++{
++    public string BaseUrl { get; set; } = "http://localhost:5000";
++    public string Designer { get; set; } = "designer";
++    public string Approver { get; set; } = "approver";
++    public string Password { get; set; } = "";
++    public float TimeoutMs { get; set; } = 20000;
++    public string ScreenshotDir { get; set; } = "screenshots";
++
++    public static readonly E2ESettings Instance = Load();
++
++    static E2ESettings Load()
++    {
++        var s = new E2ESettings();
++        new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.e2e.json").Build().Bind(s);
++        return s;
++    }
++}
++
++/// <summary>Base of the tests against the running demo: login, and one helper per UI gesture.</summary>
++public abstract class DemoTest : PageTest
++{
++    protected static E2ESettings S => E2ESettings.Instance;
++
++    public override BrowserNewContextOptions ContextOptions() => new() { ViewportSize = new() { Width = 1440, Height = 900 } };
++
++    /// <summary>Retries <paramref name="condition"/> until it holds or the expect timeout passes (the diagram redraws in JS).</summary>
++    internal static async Task Until(string what, Func<Task<bool>> condition)
++    {
++        var deadline = DateTime.UtcNow.AddMilliseconds(S.TimeoutMs);
++        while (!await condition())
++        {
++            if (DateTime.UtcNow > deadline) Assert.Fail($"timed out waiting until {what}");
++            await Task.Delay(200);
++        }
++    }
++
++    protected async Task<IPage> LogIn(IPage page, string user)
++    {
++        page.SetDefaultTimeout(S.TimeoutMs);
++        await page.GotoAsync(S.BaseUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
++        await page.GetByLabel("User Name").FillAsync(user);
++        if (S.Password.Length > 0) await page.GetByLabel("Password").FillAsync(S.Password);
++        await page.GetByRole(AriaRole.Button, new() { Name = "Log In" }).ClickAsync();
++        await page.GetByRole(AriaRole.Button, new() { Name = user, Exact = true }).WaitForAsync();   // the user menu: logged in, circuit up
++        return page;
++    }
++
++    protected ILocator Button(IPage p, string name) => p.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
++
++    /// <summary>A grid row holding both cell texts (only visible grids count, so hidden tabs never match).</summary>
++    protected ILocator Row(IPage p, string cell1, string cell2) => p.GetByRole(AriaRole.Row)
++        .Filter(new() { Has = p.GetByRole(AriaRole.Gridcell, new() { Name = cell1, Exact = true }) })
++        .Filter(new() { Has = p.GetByRole(AriaRole.Gridcell, new() { Name = cell2, Exact = true }) });
++
++    protected ILocator Alert(IPage p, string text) => p.GetByRole(AriaRole.Alert).Filter(new() { HasTextString = text }).Last;
++
++    protected ILocator WorkflowLink(IPage p, string caption) => p.GetByRole(AriaRole.Main).GetByRole(AriaRole.Link, new() { Name = caption, Exact = true });
++
++    protected ILocator SelectedViewTab(IPage p) => p.GetByRole(AriaRole.Main).GetByRole(AriaRole.Tab, new() { Selected = true })
++        .Filter(new() { Has = p.Locator(".xaf-close-tab-button:visible") });
++
++    protected async Task Refresh(IPage p) => await p.GetByRole(AriaRole.Button, new() { NameRegex = new Regex("^Refresh") }).ClickAsync();
++
++    /// <summary>Open a navigation item (expanding its group first) and refresh it: a reused tab can hold stale rows.</summary>
++    protected async Task Nav(IPage p, string group, string item)
++    {
++        var entry = p.GetByRole(AriaRole.Treeitem, new() { Name = item, Exact = true });
++        if (!await entry.IsVisibleAsync()) await p.GetByRole(AriaRole.Application, new() { Name = group, Exact = true }).ClickAsync();
++        await entry.ClickAsync();
++        await Expect(SelectedViewTab(p)).ToContainTextAsync(item);
++        await Refresh(p);
++    }
++
++    /// <summary>Pick a value in a DevExpress combo; its own dropdown is found through aria-controls (others may linger).</summary>
++    protected async Task Pick(IPage p, string combo, string option)
++    {
++        var box = p.GetByRole(AriaRole.Combobox, new() { Name = combo, Exact = true }).Last;   // the topmost popup's
++        // An ImmediatePostData combo re-renders after a pick, so a second pick can grab a dropdown that is being replaced:
++        // on a timeout, close it and retry once with a fresh one.
++        for (var attempt = 1; ; attempt++)
++        {
++            var timeout = attempt == 1 ? 5000 : S.TimeoutMs;
++            await box.ClickAsync();
++            await box.PressAsync("Alt+ArrowDown");
++            try
++            {
++                // DevExpress 26.1.6 sets aria-controls only once the dropdown has opened (26.1.4 always had it): wait for the
++                // open dropdown, then read it.
++                await Expect(box).ToHaveAttributeAsync("aria-expanded", "true", new() { Timeout = timeout });
++                await Expect(box).ToHaveAttributeAsync("aria-controls", new Regex(".+"), new() { Timeout = timeout });
++                var list = await box.GetAttributeAsync("aria-controls");
++                await p.Locator($"[id='{list}']").GetByRole(AriaRole.Option, new() { Name = option, Exact = true })
++                    .ClickAsync(new() { Timeout = timeout });
++                await Expect(box).ToHaveValueAsync(option, new() { Timeout = timeout });
++                break;
++            }
++            // A click times out with System.TimeoutException, a Playwright assertion with PlaywrightException.
++            catch (Exception e) when (attempt == 1 && e is TimeoutException or PlaywrightException)
++            {
++                await p.Keyboard.PressAsync("Escape");
++                await Expect(box).ToHaveAttributeAsync("aria-expanded", "false");
++            }
++        }
++    }
++
++    /// <summary>The topmost popup.</summary>
++    protected static ILocator Popup(IPage p) => p.GetByRole(AriaRole.Dialog).Last;
++
++    /// <summary>Close the topmost popup of a definition's part; its edits already stand on the definition.</summary>
++    protected async Task ClosePopup(IPage p, int remaining = 0)
++    {
++        await Popup(p).GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }).Last.ClickAsync();
++        await Expect(p.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(remaining);
++    }
++
++    /// <summary>New in one of a definition's lists; it opens in a popup.</summary>
++    protected async Task NewPart(IPage p, string list)
++    {
++        await p.GetByRole(AriaRole.Tab, new() { Name = list, Exact = true }).ClickAsync();
++        await p.GetByRole(AriaRole.Tabpanel, new() { Name = list }).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
++        await Expect(Popup(p)).ToBeVisibleAsync();
++    }
++
++    /// <summary>Run a choice action: one item runs on click, several drop down.</summary>
++    /// <summary>Run a choice action. Decide and Transition always open their menu (ShowItemsOnClick): wait for the item,
++    /// never guess. Start workflow runs its only item on click, or drops down when there are several.</summary>
++    protected async Task Choose(IPage p, string action, string item)
++    {
++        await Button(p, action).ClickAsync();
++        var choice = p.Locator(".dxbl-dropdown:visible, .dxbl-popup:visible, [role=menu]:visible").GetByText(item, new() { Exact = true }).Last;
++        if (action is "Decide" or "Transition")
++        {
++            // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
++            // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
++            // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
++            try
++            {
++                await choice.WaitForAsync();
++                await p.WaitForTimeoutAsync(300);
++                await choice.ClickAsync();
++            }
++            catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
++            return;
++        }
++        try { await choice.ClickAsync(new() { Timeout = 3000 }); }
++        catch (TimeoutException) { }   // single item: the click already ran it
++    }
++
++    protected async Task Decide(IPage p, string outcome)
++    {
++        await Choose(p, "Decide", outcome);
++        await Expect(Button(p, "Decide")).ToBeHiddenAsync();   // decided: no outcomes left for this task
++    }
++
++    protected async Task NewRequest(IPage p, string title, decimal amount)
++    {
++        await Nav(p, "Default", "Purchase Request");
++        await Button(p, "New").ClickAsync();
++        await p.GetByRole(AriaRole.Textbox, new() { Name = "Title" }).FillAsync(title);
++        await p.GetByRole(AriaRole.Spinbutton, new() { Name = "Amount" }).FillAsync(amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
++        await Button(p, "Save").ClickAsync();
++        await Expect(Button(p, "Start workflow")).ToBeVisibleAsync();
++    }
++
++    protected async Task OpenRequest(IPage p, string title)
++    {
++        await Nav(p, "Default", "Purchase Request");
++        await p.GetByRole(AriaRole.Gridcell, new() { Name = title, Exact = true }).ClickAsync();
++        await Expect(SelectedViewTab(p)).ToContainTextAsync(title);
++        await Refresh(p);   // the tab may be the one opened earlier
++    }
++
++    protected async Task OpenTask(IPage p, string subject, string stateKey)
++    {
++        await Nav(p, "Workflow", "Workflow Task");
++        await Row(p, subject, stateKey).GetByRole(AriaRole.Gridcell, new() { Name = subject, Exact = true }).ClickAsync();
++        try { await Expect(Button(p, "Decide")).ToBeVisibleAsync(); }
++        catch (PlaywrightException) { await Shot(p, $"zz-open-task-{stateKey}-failed"); throw; }
++    }
++
++    protected string ShotPath(string name)
++    {
++        var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, S.ScreenshotDir));
++        Directory.CreateDirectory(dir);
++        return Path.Combine(dir, name + ".png");
++    }
++
++    protected async Task Shot(IPage p, string name)
++    {
++        var path = ShotPath(name);
++        await p.ScreenshotAsync(new() { Path = path, Animations = ScreenshotAnimations.Disabled });
++        TestContext.AddTestAttachment(path);
++    }
++
++    /// <summary>Close every closable tab (XAF restores a user's tabs at login; a session at the tab cap cannot open a view).</summary>
++    protected async Task CloseAllTabs(IPage p)
++    {
++        var close = p.GetByRole(AriaRole.Main).Locator(".xaf-close-tab-button:visible");
++        for (var n = await close.CountAsync(); n > 0; n = await close.CountAsync())
++        {
++            await close.First.ClickAsync();
++            await Expect(close).ToHaveCountAsync(n - 1);
++        }
++    }
++}
+diff --git a/tests/XafStateless.E2E/DesignerJourneyTests.cs b/tests/XafStateless.E2E/DesignerJourneyTests.cs
+index e32880b..61cf534 100644
+--- a/tests/XafStateless.E2E/DesignerJourneyTests.cs
++++ b/tests/XafStateless.E2E/DesignerJourneyTests.cs
+@@ -1,39 +1,15 @@
+ using System.Text.RegularExpressions;
+-using Microsoft.Extensions.Configuration;
+ using Microsoft.Playwright;
+-using Microsoft.Playwright.NUnit;
+ 
+ namespace XafStateless.E2E;
+ 
+-public sealed class E2ESettings
+-{
+-    public string BaseUrl { get; set; } = "http://localhost:5000";
+-    public string Designer { get; set; } = "designer";
+-    public string Approver { get; set; } = "approver";
+-    public string Password { get; set; } = "";
+-    public float TimeoutMs { get; set; } = 20000;
+-    public string ScreenshotDir { get; set; } = "screenshots";
+-
+-    public static readonly E2ESettings Instance = Load();
+-
+-    static E2ESettings Load()
+-    {
+-        var s = new E2ESettings();
+-        new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.e2e.json").Build().Bind(s);
+-        return s;
+-    }
+-}
+-
+ /// <summary>The designer journey against the running demo (see README "How to run"). Needs a freshly seeded database:
+ /// it creates v2 of purchase-request, which only works while v1 is the latest version.
+ /// Navigation is by clicks after the one login page load per user; hard navigations race XAF's circuit.</summary>
+-public class DesignerJourneyTests : PageTest
++public class DesignerJourneyTests : DemoTest
+ {
+-    static E2ESettings S => E2ESettings.Instance;
+     static readonly string V1Request = "Desk (v1)", V2Request = "Chair (v2)";
+ 
+-    public override BrowserNewContextOptions ContextOptions() => new() { ViewportSize = new() { Width = 1440, Height = 900 } };
+-
+     [Test, Order(1)]   // first: it needs v1 to be the latest version, and the approver's session unburdened by other tests' restored tabs
+     public async Task Designer_adds_a_finance_step_and_each_request_follows_its_own_version()
+     {
+@@ -57,8 +33,7 @@ public class DesignerJourneyTests : PageTest
+         await Shot(designer, "01-new-version-v2");
+ 
+         // 2. Add the Task state 'finance' for Approvers, and re-route approval --Approve--> finance.
+-        await designer.GetByRole(AriaRole.Tab, new() { Name = "States", Exact = true }).ClickAsync();
+-        await designer.GetByRole(AriaRole.Tabpanel, new() { Name = "States" }).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
++        await NewPart(designer, "States");
+         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync("finance");
+         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync("Finance");
+         await Pick(designer, "Kind", "Task");
+@@ -66,8 +41,8 @@ public class DesignerJourneyTests : PageTest
+         await Shot(designer, "02a-state-finance");
+ 
+         // 2b. A Notify effect on the finance state; every effect editor is found by role and accessible name (XSM-019).
+-        await Button(designer, "New").ClickAsync();   // the Effects group's New: the only one on the state view
+-        await Expect(SelectedViewTab(designer)).ToContainTextAsync("Workflow Effect");   // the effect opens in its own tab
++        await Popup(designer).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();   // the Effects group's
++        await Expect(designer.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);   // the effect opens over the state (CARD-3656)
+         await Shot(designer, "02b-effect-new");   // also shows the Workflow navigation images (XSM-020)
+         await Pick(designer, "Kind", "Set field");   // XAF's sentence-case enum caption for EffectKind.SetField (XSM-020)
+         await Pick(designer, "Kind", "Increment");   // XSM-031: the counter step renders, and its Target offers the numeric members
+@@ -79,21 +54,19 @@ public class DesignerJourneyTests : PageTest
+         await designer.GetByRole(AriaRole.Spinbutton, new() { Name = "Order", Exact = true }).FillAsync("0");
+         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Value", Exact = true }).FillAsync("Finance: please check {Title}");
+         await Shot(designer, "02c-effect-notify");
+-        await SaveAndCloseTab(designer, "Finance");
+-        await CloseSavedTab(designer);   // saving the effect from its own tab saved the new finance state with it
++        await ClosePopup(designer, 1);
++        await ClosePopup(designer);
+ 
+         await designer.GetByRole(AriaRole.Tab, new() { Name = "Transitions", Exact = true }).ClickAsync();
+         await Row(designer, "approval", "Approve").GetByRole(AriaRole.Gridcell, new() { Name = "Approve", Exact = true }).ClickAsync();
+         await Pick(designer, "To Key*", "finance");
+-        await SaveAndCloseTab(designer);
+-        await Refresh(designer);
++        await ClosePopup(designer);
+         await Expect(Row(designer, "approval", "Approve").GetByRole(AriaRole.Gridcell, new() { Name = "finance", Exact = true })).ToBeVisibleAsync();
+         await Shot(designer, "02b-approve-rerouted-to-finance");
+ 
+         // 3. While finance has no way out, the definition shows it (XSM-027): Publish and Dry run are disabled with the reason
+         //    as tooltip, the finance row is colored with its problem, and the diagram draws finance in red. With the edge
+-        //    added, Publish is enabled and succeeds. (Edits saved in their own tabs reach the definition view on Refresh.)
+-        await Refresh(designer);
++        //    added, Publish is enabled and succeeds. Nothing was saved yet: Publish does that.
+         await Expect(Button(designer, "Publish")).ToBeDisabledAsync();
+         await Expect(Button(designer, "Publish")).ToHaveAttributeAsync("title", new Regex("^Fix first: "));   // the first finding (here decide-amount, unreachable while finance is a dead end)
+         await Expect(Button(designer, "Dry run")).ToBeDisabledAsync();
+@@ -105,13 +78,11 @@ public class DesignerJourneyTests : PageTest
+         await Expect(designer.Locator(".xafstateless-diagram-root:visible svg g.problem").Filter(new() { HasTextString = "Finance" })).ToHaveCountAsync(1);
+         await Shot(designer, "03a-publish-disabled-finance-problem");
+ 
+-        await designer.GetByRole(AriaRole.Tab, new() { Name = "Transitions", Exact = true }).ClickAsync();
+-        await designer.GetByRole(AriaRole.Tabpanel, new() { Name = "Transitions" }).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
++        await NewPart(designer, "Transitions");
+         await Pick(designer, "From Key*", "finance");
+         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Action name*" }).FillAsync("Approve");   // the Trigger, relabelled (XSM-022)
+         await Pick(designer, "To Key*", "decide-amount");
+-        await SaveAndCloseTab(designer);
+-        await Refresh(designer);
++        await ClosePopup(designer);
+         await Expect(Button(designer, "Publish")).ToBeEnabledAsync();
+         await Expect(designer.Locator(".xafstateless-diagram-root:visible svg g.problem")).ToHaveCountAsync(0);
+         await Button(designer, "Publish").ClickAsync();
+@@ -282,17 +253,6 @@ public class DesignerJourneyTests : PageTest
+         else await row.GetByRole(AriaRole.Gridcell).Last.ClickAsync();
+     }
+ 
+-    /// <summary>Close every closable tab (XAF restores a user's tabs at login; a session at the tab cap cannot open a view).</summary>
+-    async Task CloseAllTabs(IPage p)
+-    {
+-        var close = p.GetByRole(AriaRole.Main).Locator(".xaf-close-tab-button:visible");
+-        for (var n = await close.CountAsync(); n > 0; n = await close.CountAsync())
+-        {
+-            await close.First.ClickAsync();
+-            await Expect(close).ToHaveCountAsync(n - 1);
+-        }
+-    }
+-
+     /// <summary>A navigation click without the Refresh <see cref="Nav"/> adds: for a screen, initialization is the point.</summary>
+     async Task NavPlain(IPage p, string group, string item)
+     {
+@@ -301,174 +261,4 @@ public class DesignerJourneyTests : PageTest
+         await entry.ClickAsync();
+         await Expect(SelectedViewTab(p)).ToContainTextAsync(item);
+     }
+-
+-    // ---- helpers: one per UI gesture ----
+-
+-    /// <summary>Retries <paramref name="condition"/> until it holds or the expect timeout passes (the diagram redraws in JS).</summary>
+-    static async Task Until(string what, Func<Task<bool>> condition)
+-    {
+-        var deadline = DateTime.UtcNow.AddMilliseconds(S.TimeoutMs);
+-        while (!await condition())
+-        {
+-            if (DateTime.UtcNow > deadline) Assert.Fail($"timed out waiting until {what}");
+-            await Task.Delay(200);
+-        }
+-    }
+-
+-    async Task<IPage> LogIn(IPage page, string user)
+-    {
+-        page.SetDefaultTimeout(S.TimeoutMs);
+-        await page.GotoAsync(S.BaseUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
+-        await page.GetByLabel("User Name").FillAsync(user);
+-        if (S.Password.Length > 0) await page.GetByLabel("Password").FillAsync(S.Password);
+-        await page.GetByRole(AriaRole.Button, new() { Name = "Log In" }).ClickAsync();
+-        await page.GetByRole(AriaRole.Button, new() { Name = user, Exact = true }).WaitForAsync();   // the user menu: logged in, circuit up
+-        return page;
+-    }
+-
+-    ILocator Button(IPage p, string name) => p.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+-
+-    /// <summary>A grid row holding both cell texts (only visible grids count, so hidden tabs never match).</summary>
+-    ILocator Row(IPage p, string cell1, string cell2) => p.GetByRole(AriaRole.Row)
+-        .Filter(new() { Has = p.GetByRole(AriaRole.Gridcell, new() { Name = cell1, Exact = true }) })
+-        .Filter(new() { Has = p.GetByRole(AriaRole.Gridcell, new() { Name = cell2, Exact = true }) });
+-
+-    ILocator Alert(IPage p, string text) => p.GetByRole(AriaRole.Alert).Filter(new() { HasTextString = text }).Last;
+-
+-    ILocator WorkflowLink(IPage p, string caption) => p.GetByRole(AriaRole.Main).GetByRole(AriaRole.Link, new() { Name = caption, Exact = true });
+-
+-    ILocator SelectedViewTab(IPage p) => p.GetByRole(AriaRole.Main).GetByRole(AriaRole.Tab, new() { Selected = true })
+-        .Filter(new() { Has = p.Locator(".xaf-close-tab-button:visible") });
+-
+-    async Task Refresh(IPage p) => await p.GetByRole(AriaRole.Button, new() { NameRegex = new Regex("^Refresh") }).ClickAsync();
+-
+-    /// <summary>Open a navigation item (expanding its group first) and refresh it: a reused tab can hold stale rows.</summary>
+-    async Task Nav(IPage p, string group, string item)
+-    {
+-        var entry = p.GetByRole(AriaRole.Treeitem, new() { Name = item, Exact = true });
+-        if (!await entry.IsVisibleAsync()) await p.GetByRole(AriaRole.Application, new() { Name = group, Exact = true }).ClickAsync();
+-        await entry.ClickAsync();
+-        await Expect(SelectedViewTab(p)).ToContainTextAsync(item);
+-        await Refresh(p);
+-    }
+-
+-    /// <summary>Pick a value in a DevExpress combo; its own dropdown is found through aria-controls (others may linger).</summary>
+-    async Task Pick(IPage p, string combo, string option)
+-    {
+-        var box = p.GetByRole(AriaRole.Combobox, new() { Name = combo, Exact = true });
+-        // An ImmediatePostData combo re-renders after a pick, so a second pick can grab a dropdown that is being replaced:
+-        // on a timeout, close it and retry once with a fresh one.
+-        for (var attempt = 1; ; attempt++)
+-        {
+-            var timeout = attempt == 1 ? 5000 : S.TimeoutMs;
+-            await box.ClickAsync();
+-            await box.PressAsync("Alt+ArrowDown");
+-            try
+-            {
+-                // DevExpress 26.1.6 sets aria-controls only once the dropdown has opened (26.1.4 always had it): wait for the
+-                // open dropdown, then read it.
+-                await Expect(box).ToHaveAttributeAsync("aria-expanded", "true", new() { Timeout = timeout });
+-                await Expect(box).ToHaveAttributeAsync("aria-controls", new Regex(".+"), new() { Timeout = timeout });
+-                var list = await box.GetAttributeAsync("aria-controls");
+-                await p.Locator($"[id='{list}']").GetByRole(AriaRole.Option, new() { Name = option, Exact = true })
+-                    .ClickAsync(new() { Timeout = timeout });
+-                await Expect(box).ToHaveValueAsync(option, new() { Timeout = timeout });
+-                break;
+-            }
+-            // A click times out with System.TimeoutException, a Playwright assertion with PlaywrightException.
+-            catch (Exception e) when (attempt == 1 && e is TimeoutException or PlaywrightException)
+-            {
+-                await p.Keyboard.PressAsync("Escape");
+-                await Expect(box).ToHaveAttributeAsync("aria-expanded", "false");
+-            }
+-        }
+-    }
+-
+-    /// <summary>Close a tab that has nothing left to save; focus returns to the owning definition.</summary>
+-    async Task CloseSavedTab(IPage p)
+-    {
+-        await Expect(Button(p, "Save")).ToBeDisabledAsync();
+-        await SelectedViewTab(p).Locator(".xaf-close-tab-button:visible").ClickAsync();
+-        await Expect(SelectedViewTab(p)).ToContainTextAsync("purchase-request");
+-    }
+-
+-    /// <summary>Save the nested object's tab, then close it; focus returns to its owner (by default the definition).</summary>
+-    async Task SaveAndCloseTab(IPage p, string owner = "purchase-request")
+-    {
+-        await Button(p, "Save").ClickAsync();
+-        await Expect(Button(p, "Save")).ToBeDisabledAsync();   // saved: nothing pending
+-        await SelectedViewTab(p).Locator(".xaf-close-tab-button:visible").ClickAsync();
+-        await Expect(SelectedViewTab(p)).ToContainTextAsync(owner);
+-    }
+-
+-    /// <summary>Run a choice action: one item runs on click, several drop down.</summary>
+-    /// <summary>Run a choice action. Decide and Transition always open their menu (ShowItemsOnClick): wait for the item,
+-    /// never guess. Start workflow runs its only item on click, or drops down when there are several.</summary>
+-    async Task Choose(IPage p, string action, string item)
+-    {
+-        await Button(p, action).ClickAsync();
+-        var choice = p.Locator(".dxbl-dropdown:visible, .dxbl-popup:visible, [role=menu]:visible").GetByText(item, new() { Exact = true }).Last;
+-        if (action is "Decide" or "Transition")
+-        {
+-            // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
+-            // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
+-            // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
+-            try
+-            {
+-                await choice.WaitForAsync();
+-                await p.WaitForTimeoutAsync(300);
+-                await choice.ClickAsync();
+-            }
+-            catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
+-            return;
+-        }
+-        try { await choice.ClickAsync(new() { Timeout = 3000 }); }
+-        catch (TimeoutException) { }   // single item: the click already ran it
+-    }
+-
+-    async Task Decide(IPage p, string outcome)
+-    {
+-        await Choose(p, "Decide", outcome);
+-        await Expect(Button(p, "Decide")).ToBeHiddenAsync();   // decided: no outcomes left for this task
+-    }
+-
+-    async Task NewRequest(IPage p, string title, decimal amount)
+-    {
+-        await Nav(p, "Default", "Purchase Request");
+-        await Button(p, "New").ClickAsync();
+-        await p.GetByRole(AriaRole.Textbox, new() { Name = "Title" }).FillAsync(title);
+-        await p.GetByRole(AriaRole.Spinbutton, new() { Name = "Amount" }).FillAsync(amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+-        await Button(p, "Save").ClickAsync();
+-        await Expect(Button(p, "Start workflow")).ToBeVisibleAsync();
+-    }
+-
+-    async Task OpenRequest(IPage p, string title)
+-    {
+-        await Nav(p, "Default", "Purchase Request");
+-        await p.GetByRole(AriaRole.Gridcell, new() { Name = title, Exact = true }).ClickAsync();
+-        await Expect(SelectedViewTab(p)).ToContainTextAsync(title);
+-        await Refresh(p);   // the tab may be the one opened earlier
+-    }
+-
+-    async Task OpenTask(IPage p, string subject, string stateKey)
+-    {
+-        await Nav(p, "Workflow", "Workflow Task");
+-        await Row(p, subject, stateKey).GetByRole(AriaRole.Gridcell, new() { Name = subject, Exact = true }).ClickAsync();
+-        try { await Expect(Button(p, "Decide")).ToBeVisibleAsync(); }
+-        catch (PlaywrightException) { await Shot(p, $"zz-open-task-{stateKey}-failed"); throw; }
+-    }
+-
+-    string ShotPath(string name)
+-    {
+-        var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, S.ScreenshotDir));
+-        Directory.CreateDirectory(dir);
+-        return Path.Combine(dir, name + ".png");
+-    }
+-
+-    async Task Shot(IPage p, string name)
+-    {
+-        var path = ShotPath(name);
+-        await p.ScreenshotAsync(new() { Path = path, Animations = ScreenshotAnimations.Disabled });
+-        TestContext.AddTestAttachment(path);
+-    }
+ }
+diff --git a/tests/XafStateless.Module.Tests/DefinitionEditTests.cs b/tests/XafStateless.Module.Tests/DefinitionEditTests.cs
+new file mode 100644
+index 0000000..01d1bc3
+--- /dev/null
++++ b/tests/XafStateless.Module.Tests/DefinitionEditTests.cs
+@@ -0,0 +1,180 @@
++using DevExpress.ExpressApp;
++using XafStateless.Demo.Module.BusinessObjects;
++using XafStateless.Engine;
++using XafStateless.Module.BusinessObjects;
++using XafStateless.Module.Services;
++
++namespace XafStateless.Module.Tests;
++
++/// <summary>The canvas's edits (CARD-3656): on the entities, uncommitted, on a Draft only.</summary>
++public class DefinitionEditTests : IClassFixture<TestDb>
++{
++    readonly TestDb db;
++    public DefinitionEditTests(TestDb db) => this.db = db;
++
++    /// <summary>draft -> review -> ordered | rejected, review -> draft (leads back); saved, no positions.</summary>
++    static WorkflowDefinition Draft(IObjectSpace os)
++    {
++        var d = DefinitionMapper.ToDraft(os, new($"edit-{Guid.NewGuid():N}", 1, "draft",
++            [new("draft", "Draft", StateKind.Manual), new("review", "Review", StateKind.Manual), new("ordered", "Ordered", StateKind.Final), new("rejected", "Rejected", StateKind.Final)],
++            [new("draft", "submit", "review"), new("review", "approve", "ordered"), new("review", "reject", "rejected", Order: 1), new("review", "back", "draft", Order: 2)]),
++            typeof(PurchaseRequest).FullName!);
++        os.CommitChanges();
++        return d;
++    }
++
++    static WorkflowState State(WorkflowDefinition d, string key) => d.States.Single(s => s.Key == key);
++    static string[] Edges(IObjectSpace os, WorkflowDefinition d) =>
++        DefinitionEdit.Transitions(os, d).Select(t => $"{t.FromKey}-{t.Trigger}-{t.ToKey}").Order(StringComparer.Ordinal).ToArray();
++
++    [Fact] public void A_definition_without_positions_is_laid_out_in_columns()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        var lost = DefinitionEdit.States(os, d).Single(s => s.Key == "rejected");
++        var at = DefinitionEdit.Positions(os, d).ToDictionary(p => p.Key.Key, p => p.Value);
++        Assert.Equal(0, at["draft"].X);
++        Assert.True(at["draft"].X < at["review"].X && at["review"].X < at["ordered"].X);
++        Assert.Equal(at["ordered"].X, at["rejected"].X);
++        Assert.Equal(4, at.Values.Distinct().Count());
++        Assert.False(os.IsModified);   // looking stores nothing
++        // A longer way round pushes a state behind the last one that leads to it.
++        DefinitionEdit.Connect(os, d, State(d, "ordered"), lost);
++        at = DefinitionEdit.Positions(os, d).ToDictionary(p => p.Key.Key, p => p.Value);
++        Assert.True(at["ordered"].X < at["rejected"].X);
++    }
++
++    [Fact] public void Layout_survives_duplicate_keys_unknown_keys_and_unreachable_states()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        State(d, "ordered").Key = "rejected";
++        d.Transitions.First().ToKey = "nowhere";
++        d.InitialStateKey = "";
++        var at = DefinitionEdit.Positions(os, d);
++        Assert.Equal(4, at.Count);
++        Assert.Equal(4, at.Values.Distinct().Count());
++    }
++
++    [Fact] public void Moving_one_state_keeps_the_others_where_they_were_drawn()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        var before = DefinitionEdit.Positions(os, d);
++        DefinitionEdit.Move(os, d, State(d, "review"), 33, int.MaxValue);
++        os.CommitChanges();
++        var after = DefinitionEdit.Positions(os, d);
++        Assert.Equal((33, 100_000), after[State(d, "review")]);
++        foreach (var key in new[] { "draft", "ordered", "rejected" }) Assert.Equal(before[State(d, key)], after[State(d, key)]);
++
++        // A state added in a form has no position: below the others, which stay.
++        var added = os.CreateObject<WorkflowState>();
++        (added.Key, added.Caption) = ("late", "Late");
++        d.States.Add(added);
++        var third = DefinitionEdit.Positions(os, d);
++        Assert.True(third[added].Y > 100_000);
++        Assert.Equal(after[State(d, "draft")], third[State(d, "draft")]);
++    }
++
++    [Fact] public void Added_states_get_free_keys_and_the_first_one_becomes_initial()
++    {
++        using var os = db.NewObjectSpace();
++        var d = os.CreateObject<WorkflowDefinition>();
++        var one = DefinitionEdit.AddState(os, d, 10, 20);
++        var two = DefinitionEdit.AddState(os, d, 300, 20);
++        Assert.Equal(("state", "state-2", "state"), (one.Key, two.Key, d.InitialStateKey));
++        Assert.Equal((10, 20), DefinitionEdit.Positions(os, d)[one]);
++    }
++
++    [Fact] public void Connections_get_a_free_action_name_and_rank_last()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        var (review, ordered) = (State(d, "review"), State(d, "ordered"));
++        var first = DefinitionEdit.Connect(os, d, review, ordered);
++        var second = DefinitionEdit.Connect(os, d, review, review);
++        Assert.Equal(("review", "Next", "ordered", 3), (first.FromKey, first.Trigger, first.ToKey, first.Order));
++        Assert.Equal(("review", "Next 2", "review", 4), (second.FromKey, second.Trigger, second.ToKey, second.Order));
++        DefinitionEdit.Reconnect(d, first, State(d, "draft"));
++        Assert.Equal("draft", first.ToKey);
++    }
++
++    [Fact] public void Deleting_a_state_takes_its_transitions_and_the_initial_state_with_it()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        DefinitionEdit.Delete(os, d, State(d, "draft"));
++        Assert.Equal("", d.InitialStateKey);
++        Assert.Equal(["review-approve-ordered", "review-reject-rejected"], Edges(os, d));
++        Assert.Equal((3, 2), (d.States.Count, d.Transitions.Count));   // the lists on screen show the collections
++        DefinitionEdit.Delete(os, d, d.Transitions.Single(t => t.Trigger == "reject"));
++        os.CommitChanges();
++        using var fresh = db.NewObjectSpace();
++        Assert.Equal(["review-approve-ordered"], Edges(fresh, fresh.GetObject(d)));
++        Assert.Equal(3, DefinitionEdit.States(fresh, fresh.GetObject(d)).Count());
++    }
++
++    [Fact] public void A_renamed_key_takes_its_references_along_unless_they_become_ambiguous()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        var draft = State(d, "draft");
++        void Rename(string to) { var old = draft.Key; draft.Key = to; DefinitionEdit.Renamed(os, d, draft, old); }
++
++        Rename("start");
++        Assert.Equal("start", d.InitialStateKey);
++        Assert.Contains("start-submit-review", Edges(os, d));
++        Assert.Contains("review-back-start", Edges(os, d));
++
++        Rename("review");   // another state's key: nothing moves, and correcting it does not drag review's transitions along
++        Rename("begin");
++        Assert.Contains("review-approve-ordered", Edges(os, d));
++        Assert.Contains("start-submit-review", Edges(os, d));
++        draft.Key = "start";
++        Rename("");
++        Assert.Contains("start-submit-review", Edges(os, d));
++    }
++
++    [Fact] public void Deleting_one_of_two_states_with_the_same_key_leaves_the_transitions()
++    {
++        using var os = db.NewObjectSpace();
++        var d = Draft(os);
++        var copy = DefinitionEdit.AddState(os, d, 0, 0);
++        copy.Key = "review";
++        DefinitionEdit.Delete(os, d, copy);
++        Assert.Equal(4, Edges(os, d).Length);
++    }
++
++    [Fact] public void A_published_definition_is_refused_and_a_new_version_keeps_the_positions()
++    {
++        var svc = new DefinitionService(new DefinitionStore());
++        Guid id;
++        string name;
++        using (var os = db.NewObjectSpace())
++        {
++            var d = Draft(os);
++            DefinitionEdit.Move(os, d, State(d, "review"), 70, 80);
++            os.CommitChanges();
++            Assert.True(svc.Publish(os, d, "me", []) is { Ok: true } r, string.Join("; ", svc.Validate(os, d, []).Messages));
++            (id, name) = (d.ID, d.Name);
++            var (review, edge) = (State(d, "review"), d.Transitions.First());
++            foreach (var refused in new Action[]
++                     {
++                         () => DefinitionEdit.AddState(os, d, 0, 0), () => DefinitionEdit.Move(os, d, review, 1, 1), () => DefinitionEdit.Connect(os, d, review, review),
++                         () => DefinitionEdit.Reconnect(d, edge, review), () => DefinitionEdit.Delete(os, d, review), () => DefinitionEdit.SetInitial(d, review),
++                     })
++                Assert.Contains("only a draft", Assert.Throws<UserFriendlyException>(refused).Message);
++            Assert.False(os.IsModified);
++        }
++        using (var os = db.NewObjectSpace())   // past the operations: the guard refuses a position like any other column
++        {
++            State(os.GetObjectByKey<WorkflowDefinition>(id), "review").CanvasX = 5;
++            Assert.StartsWith("Workflow definition:", Assert.Throws<UserFriendlyException>(os.CommitChanges).Message);
++        }
++        using (var os = db.NewObjectSpace())
++        {
++            var next = svc.NewDraft(os, name);
++            Assert.Equal((70, 80), DefinitionEdit.Positions(os, next)[State(next, "review")]);
++        }
++    }
++}

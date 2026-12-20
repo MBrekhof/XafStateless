@@ -10,7 +10,7 @@ public static class DefinitionMapper
     /// <paramref name="os"/>, children marked for deletion in it are left out (a live, unsaved editing session).</summary>
     public static WorkflowDef ToDef(WorkflowDefinition d, IObjectSpace? os = null)
     {
-        bool Live(object o) => os == null || !(os.IsObjectToDelete(o) || os.IsDeletedObject(o));   // before a commit only IsObjectToDelete is set
+        bool Live(object o) => os == null || DefinitionMapper.Live(os, o);
         // A cleared editor leaves null in a required text; the engine gets "" and reports it, never a null (XSM-027).
         static string Req(string? s) => s ?? "";
         return new(Req(d.Name), d.Version, Req(d.InitialStateKey),
@@ -67,6 +67,9 @@ public static class DefinitionMapper
         }
         return d;
     }
+
+    /// <summary>False for an object deleted in <paramref name="os"/>, committed or not (before a commit only IsObjectToDelete is set).</summary>
+    internal static bool Live(IObjectSpace os, object o) => !(os.IsObjectToDelete(o) || os.IsDeletedObject(o));
 
     internal static string? Opt(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 

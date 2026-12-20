@@ -1,6 +1,12 @@
 # CARD-3656: a graphical designer (canvas) for the workflow definition
 
-Status 2026-12-20: waiting for Martin's decisions; nothing is built. Written by Mistral Vibe 3.1.4 (session
+Status 2026-12-20: built. Martin's answers to the questions below: 1 a, 2 a, 3 a, 4 a ("start with the recommended answers as
+starting position"). What was built differs from the plan text where the corrections say so, and in these names:
+`DefinitionEdit` (the edit operations and the layout), `DefinitionPartController` (the popups), `DefinitionReferenceController`
+(the key cascade). The Task 1 spike passed as corrected: an unsaved state of an unsaved definition opens in the popup, takes an
+effect, reopens, and one Save stores it all (`DefinitionPartTests`). It also covers rule sets, which are opened the same way.
+
+Written by Mistral Vibe 3.1.4 (session
 `7dbfc5d0-dd22-0a8c-a26d-89d46a7457ca`, 3.9 minutes, 2,052,961 input tokens of which 1,938,944 cached, 31,658 output).
 Its unedited text and the brief are in `docs/reviews/2026-12-20-CARD-3656/`.
 

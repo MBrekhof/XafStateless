@@ -1,5 +1,20 @@
 # Session handoff — 2026-12-20
 
+## Graphical designer (CARD-3656)
+
+- A definition has a **Design** tab (first tab; XAF reopens the user's last one): steps as boxes, actions as arrows. Add, move,
+  connect, reconnect, open, make initial, remove; pan, zoom, keyboard. Our own HTML/SVG, no library (Martin: recommended
+  answers 1a 2a 3a 4a). The browser reports one call per finished gesture; `DefinitionEdit` (Module) does every edit on the
+  entities in the view's object space, uncommitted.
+- **Behaviour change in the forms:** states, transitions, effects, rule sets and their rows open in a popup on the definition's
+  own object space (`DefinitionPartController`): Close, no Cancel; the definition's Save stores everything. Before, each was a tab
+  with its own save. Renaming or deleting a state on a draft takes its transitions along (`DefinitionReferenceController`).
+- **Schema change:** `WorkflowState.CanvasX/CanvasY`, nullable. New version copies them. Not released: goes out with CARD-3655.
+- Tests: Engine 59, Module 353, E2E 14/14 (journey 3, canvas 4, canvas script 4, popups 1, diagram markup 2) on a fresh database.
+  The demo runs its own copy of the module DLLs: rebuild the solution, not only a test project, before an E2E run.
+- Review: Mistral Vibe 0/2/3 (`docs/reviews/2026-12-20-CARD-3656/`); both fixed, the fixes were not reviewed again.
+- No undo, no auto-arrange button, connecting needs a mouse (or the Transitions list). Firefox and Safari untested.
+
 ## DevExpress 26.2.3 (CARD-3652, with CARD-3428)
 
 - Demo pins 26.2.3; `DevExpressPackageRange` is `[26.2.3,26.3)`. Pins raised to what that needs: EF Core 10.0.16, Roslyn

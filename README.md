@@ -17,6 +17,12 @@ The designer validates as you edit: a problem with a state shows on that state, 
 diagram; problems of the definition as a whole (for example "no state is Final") are listed under the diagram. Publish
 and Dry run stay disabled until everything is fixed.
 
+A workflow can be drawn as well as filled in: the **Design** tab of a definition shows the steps as boxes and the actions
+as arrows. Add a step, drag it, drag from its dot to the next step to connect them, double-click to configure. The lists
+next to it show the same unsaved work, and one Save or Publish stores all of it.
+
+![The Design tab: three steps connected by dragging](docs/screenshots/designer-canvas.png)
+
 ## Compared with XAF's StateMachine module
 
 XAF's built-in StateMachine module was checked against the DevExpress documentation ([113713](https://docs.devexpress.com/eXpressAppFramework/113713), [113714](https://docs.devexpress.com/eXpressAppFramework/113714) and [113715](https://docs.devexpress.com/eXpressAppFramework/113715)).
@@ -45,7 +51,7 @@ There are three layers:
   - the publish lifecycle;
   - the runtime: start, fire, decide, timers and effects;
   - the controllers.
-- `XafStateless.Blazor` holds the lookup editors and the diagram.
+- `XafStateless.Blazor` holds the lookup editors, the diagram and the Design tab's canvas.
 
 `demo/` is a small XAF Blazor host. Open the linked HTML for the interactive version of the diagram above, with light
 and dark themes.
@@ -77,7 +83,9 @@ Proof of concept, feature-complete for the demo:
   workflow on each selected subject, through the user's secured object space;
 - the designer: Target Type picked from the workflow subject classes, validation while editing (problem states in red in
   the list and the diagram, Publish and Dry run gated), the diagram with zoom, portrait/landscape, details toggle (roles,
-  wait durations, locked fields, criteria) and colors by step type.
+  wait durations, locked fields, criteria) and colors by step type;
+- the Design tab: add, move, connect, reconnect, rename and remove steps and actions on a canvas with pan and zoom, by mouse
+  or keyboard; positions are stored and copied to a new version. No undo: leaving without saving discards the changes.
 
 Coverage:
 - Engine and module: unit and LocalDB tests (`dotnet test XafStateless.slnx`).
@@ -88,6 +96,8 @@ Coverage:
 - Diagram labels: `DiagramMarkupTests` in the same project loads the shipped diagram scripts into a blank page (no demo
   needed: `dotnet test tests\XafStateless.E2E --filter FullyQualifiedName~DiagramMarkupTests`) and checks that markup in
   a caption, trigger, role, criteria or locked member draws as text, light and dark.
+- The canvas: `CanvasTests` draws, configures and publishes a workflow in the demo without opening a tab or pressing Refresh;
+  `CanvasScriptTests` loads the canvas script into a blank page (no demo needed). `DefinitionPartTests` covers the popups.
 
 Host trial: the module was added to a second XAF host (its own job framework, Hangfire, Web API) by following
 [docs/integrating.md](docs/integrating.md), with no module change; results and findings are in

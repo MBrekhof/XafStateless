@@ -82,7 +82,8 @@ public sealed class DefinitionController : ObjectViewController<DetailView, Work
     /// <summary>Validates the definition as it is on screen, saved or not, and shows the one result everywhere (XSM-027):
     /// Publish and Dry run are enabled only when it is valid (the tooltip names the first finding), each state's problem
     /// colors its row in the States list, and the diagram marks the problem states. The service re-validates on Publish and
-    /// Dry run regardless. Edits saved in a separate state or transition tab reach this view when it refreshes.</summary>
+    /// Dry run regardless. The parts' popups edit in this view's object space (<see cref="DefinitionPartController"/>), so their
+    /// edits arrive here too.</summary>
     void Revalidate()
     {
         if (validating) { again = true; return; }

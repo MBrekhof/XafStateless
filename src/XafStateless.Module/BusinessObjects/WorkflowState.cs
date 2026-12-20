@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations.Schema;
 using DevExpress.ExpressApp;
 using DevExpress.ExpressApp.ConditionalAppearance;
@@ -30,6 +31,9 @@ public class WorkflowState : BaseObject, IStringLookupSource
     public virtual int? WaitMinutes { get; set; }
     /// <summary>Subject members locked in this state, joined with <see cref="StringLookup.Separator"/> (member names cannot contain it).</summary>
     [EditorAlias(StringLookup.Multi)] public virtual string? LockedMembers { get; set; }
+    /// <summary>Where the canvas draws the state (CARD-3656); null until something on the canvas is placed. The engine never sees it.</summary>
+    [Browsable(false)] public virtual int? CanvasX { get; set; }
+    [Browsable(false)] public virtual int? CanvasY { get; set; }
 
     [Aggregated] public virtual IList<WorkflowEffect> Effects { get; set; } = new ObservableCollection<WorkflowEffect>();
 

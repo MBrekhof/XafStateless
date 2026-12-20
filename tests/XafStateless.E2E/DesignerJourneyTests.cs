@@ -1,38 +1,14 @@
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Playwright;
-using Microsoft.Playwright.NUnit;
 
 namespace XafStateless.E2E;
-
-public sealed class E2ESettings
-{
-    public string BaseUrl { get; set; } = "http://localhost:5000";
-    public string Designer { get; set; } = "designer";
-    public string Approver { get; set; } = "approver";
-    public string Password { get; set; } = "";
-    public float TimeoutMs { get; set; } = 20000;
-    public string ScreenshotDir { get; set; } = "screenshots";
-
-    public static readonly E2ESettings Instance = Load();
-
-    static E2ESettings Load()
-    {
-        var s = new E2ESettings();
-        new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.e2e.json").Build().Bind(s);
-        return s;
-    }
-}
 
 /// <summary>The designer journey against the running demo (see README "How to run"). Needs a freshly seeded database:
 /// it creates v2 of purchase-request, which only works while v1 is the latest version.
 /// Navigation is by clicks after the one login page load per user; hard navigations race XAF's circuit.</summary>
-public class DesignerJourneyTests : PageTest
+public class DesignerJourneyTests : DemoTest
 {
-    static E2ESettings S => E2ESettings.Instance;
     static readonly string V1Request = "Desk (v1)", V2Request = "Chair (v2)";
-
-    public override BrowserNewContextOptions ContextOptions() => new() { ViewportSize = new() { Width = 1440, Height = 900 } };
 
     [Test, Order(1)]   // first: it needs v1 to be the latest version, and the approver's session unburdened by other tests' restored tabs
     public async Task Designer_adds_a_finance_step_and_each_request_follows_its_own_version()
@@ -57,8 +33,7 @@ public class DesignerJourneyTests : PageTest
         await Shot(designer, "01-new-version-v2");
 
         // 2. Add the Task state 'finance' for Approvers, and re-route approval --Approve--> finance.
-        await designer.GetByRole(AriaRole.Tab, new() { Name = "States", Exact = true }).ClickAsync();
-        await designer.GetByRole(AriaRole.Tabpanel, new() { Name = "States" }).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
+        await NewPart(designer, "States");
         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync("finance");
         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync("Finance");
         await Pick(designer, "Kind", "Task");
@@ -66,8 +41,8 @@ public class DesignerJourneyTests : PageTest
         await Shot(designer, "02a-state-finance");
 
         // 2b. A Notify effect on the finance state; every effect editor is found by role and accessible name (XSM-019).
-        await Button(designer, "New").ClickAsync();   // the Effects group's New: the only one on the state view
-        await Expect(SelectedViewTab(designer)).ToContainTextAsync("Workflow Effect");   // the effect opens in its own tab
+        await Popup(designer).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();   // the Effects group's
+        await Expect(designer.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);   // the effect opens over the state (CARD-3656)
         await Shot(designer, "02b-effect-new");   // also shows the Workflow navigation images (XSM-020)
         await Pick(designer, "Kind", "Set field");   // XAF's sentence-case enum caption for EffectKind.SetField (XSM-020)
         await Pick(designer, "Kind", "Increment");   // XSM-031: the counter step renders, and its Target offers the numeric members
@@ -79,21 +54,19 @@ public class DesignerJourneyTests : PageTest
         await designer.GetByRole(AriaRole.Spinbutton, new() { Name = "Order", Exact = true }).FillAsync("0");
         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Value", Exact = true }).FillAsync("Finance: please check {Title}");
         await Shot(designer, "02c-effect-notify");
-        await SaveAndCloseTab(designer, "Finance");
-        await CloseSavedTab(designer);   // saving the effect from its own tab saved the new finance state with it
+        await ClosePopup(designer, 1);
+        await ClosePopup(designer);
 
         await designer.GetByRole(AriaRole.Tab, new() { Name = "Transitions", Exact = true }).ClickAsync();
         await Row(designer, "approval", "Approve").GetByRole(AriaRole.Gridcell, new() { Name = "Approve", Exact = true }).ClickAsync();
         await Pick(designer, "To Key*", "finance");
-        await SaveAndCloseTab(designer);
-        await Refresh(designer);
+        await ClosePopup(designer);
         await Expect(Row(designer, "approval", "Approve").GetByRole(AriaRole.Gridcell, new() { Name = "finance", Exact = true })).ToBeVisibleAsync();
         await Shot(designer, "02b-approve-rerouted-to-finance");
 
         // 3. While finance has no way out, the definition shows it (XSM-027): Publish and Dry run are disabled with the reason
         //    as tooltip, the finance row is colored with its problem, and the diagram draws finance in red. With the edge
-        //    added, Publish is enabled and succeeds. (Edits saved in their own tabs reach the definition view on Refresh.)
-        await Refresh(designer);
+        //    added, Publish is enabled and succeeds. Nothing was saved yet: Publish does that.
         await Expect(Button(designer, "Publish")).ToBeDisabledAsync();
         await Expect(Button(designer, "Publish")).ToHaveAttributeAsync("title", new Regex("^Fix first: "));   // the first finding (here decide-amount, unreachable while finance is a dead end)
         await Expect(Button(designer, "Dry run")).ToBeDisabledAsync();
@@ -105,13 +78,11 @@ public class DesignerJourneyTests : PageTest
         await Expect(designer.Locator(".xafstateless-diagram-root:visible svg g.problem").Filter(new() { HasTextString = "Finance" })).ToHaveCountAsync(1);
         await Shot(designer, "03a-publish-disabled-finance-problem");
 
-        await designer.GetByRole(AriaRole.Tab, new() { Name = "Transitions", Exact = true }).ClickAsync();
-        await designer.GetByRole(AriaRole.Tabpanel, new() { Name = "Transitions" }).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
+        await NewPart(designer, "Transitions");
         await Pick(designer, "From Key*", "finance");
         await designer.GetByRole(AriaRole.Textbox, new() { Name = "Action name*" }).FillAsync("Approve");   // the Trigger, relabelled (XSM-022)
         await Pick(designer, "To Key*", "decide-amount");
-        await SaveAndCloseTab(designer);
-        await Refresh(designer);
+        await ClosePopup(designer);
         await Expect(Button(designer, "Publish")).ToBeEnabledAsync();
         await Expect(designer.Locator(".xafstateless-diagram-root:visible svg g.problem")).ToHaveCountAsync(0);
         await Button(designer, "Publish").ClickAsync();
@@ -282,17 +253,6 @@ public class DesignerJourneyTests : PageTest
         else await row.GetByRole(AriaRole.Gridcell).Last.ClickAsync();
     }
 
-    /// <summary>Close every closable tab (XAF restores a user's tabs at login; a session at the tab cap cannot open a view).</summary>
-    async Task CloseAllTabs(IPage p)
-    {
-        var close = p.GetByRole(AriaRole.Main).Locator(".xaf-close-tab-button:visible");
-        for (var n = await close.CountAsync(); n > 0; n = await close.CountAsync())
-        {
-            await close.First.ClickAsync();
-            await Expect(close).ToHaveCountAsync(n - 1);
-        }
-    }
-
     /// <summary>A navigation click without the Refresh <see cref="Nav"/> adds: for a screen, initialization is the point.</summary>
     async Task NavPlain(IPage p, string group, string item)
     {
@@ -300,175 +260,5 @@ public class DesignerJourneyTests : PageTest
         if (!await entry.IsVisibleAsync()) await p.GetByRole(AriaRole.Application, new() { Name = group, Exact = true }).ClickAsync();
         await entry.ClickAsync();
         await Expect(SelectedViewTab(p)).ToContainTextAsync(item);
-    }
-
-    // ---- helpers: one per UI gesture ----
-
-    /// <summary>Retries <paramref name="condition"/> until it holds or the expect timeout passes (the diagram redraws in JS).</summary>
-    static async Task Until(string what, Func<Task<bool>> condition)
-    {
-        var deadline = DateTime.UtcNow.AddMilliseconds(S.TimeoutMs);
-        while (!await condition())
-        {
-            if (DateTime.UtcNow > deadline) Assert.Fail($"timed out waiting until {what}");
-            await Task.Delay(200);
-        }
-    }
-
-    async Task<IPage> LogIn(IPage page, string user)
-    {
-        page.SetDefaultTimeout(S.TimeoutMs);
-        await page.GotoAsync(S.BaseUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await page.GetByLabel("User Name").FillAsync(user);
-        if (S.Password.Length > 0) await page.GetByLabel("Password").FillAsync(S.Password);
-        await page.GetByRole(AriaRole.Button, new() { Name = "Log In" }).ClickAsync();
-        await page.GetByRole(AriaRole.Button, new() { Name = user, Exact = true }).WaitForAsync();   // the user menu: logged in, circuit up
-        return page;
-    }
-
-    ILocator Button(IPage p, string name) => p.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
-
-    /// <summary>A grid row holding both cell texts (only visible grids count, so hidden tabs never match).</summary>
-    ILocator Row(IPage p, string cell1, string cell2) => p.GetByRole(AriaRole.Row)
-        .Filter(new() { Has = p.GetByRole(AriaRole.Gridcell, new() { Name = cell1, Exact = true }) })
-        .Filter(new() { Has = p.GetByRole(AriaRole.Gridcell, new() { Name = cell2, Exact = true }) });
-
-    ILocator Alert(IPage p, string text) => p.GetByRole(AriaRole.Alert).Filter(new() { HasTextString = text }).Last;
-
-    ILocator WorkflowLink(IPage p, string caption) => p.GetByRole(AriaRole.Main).GetByRole(AriaRole.Link, new() { Name = caption, Exact = true });
-
-    ILocator SelectedViewTab(IPage p) => p.GetByRole(AriaRole.Main).GetByRole(AriaRole.Tab, new() { Selected = true })
-        .Filter(new() { Has = p.Locator(".xaf-close-tab-button:visible") });
-
-    async Task Refresh(IPage p) => await p.GetByRole(AriaRole.Button, new() { NameRegex = new Regex("^Refresh") }).ClickAsync();
-
-    /// <summary>Open a navigation item (expanding its group first) and refresh it: a reused tab can hold stale rows.</summary>
-    async Task Nav(IPage p, string group, string item)
-    {
-        var entry = p.GetByRole(AriaRole.Treeitem, new() { Name = item, Exact = true });
-        if (!await entry.IsVisibleAsync()) await p.GetByRole(AriaRole.Application, new() { Name = group, Exact = true }).ClickAsync();
-        await entry.ClickAsync();
-        await Expect(SelectedViewTab(p)).ToContainTextAsync(item);
-        await Refresh(p);
-    }
-
-    /// <summary>Pick a value in a DevExpress combo; its own dropdown is found through aria-controls (others may linger).</summary>
-    async Task Pick(IPage p, string combo, string option)
-    {
-        var box = p.GetByRole(AriaRole.Combobox, new() { Name = combo, Exact = true });
-        // An ImmediatePostData combo re-renders after a pick, so a second pick can grab a dropdown that is being replaced:
-        // on a timeout, close it and retry once with a fresh one.
-        for (var attempt = 1; ; attempt++)
-        {
-            var timeout = attempt == 1 ? 5000 : S.TimeoutMs;
-            await box.ClickAsync();
-            await box.PressAsync("Alt+ArrowDown");
-            try
-            {
-                // DevExpress 26.1.6 sets aria-controls only once the dropdown has opened (26.1.4 always had it): wait for the
-                // open dropdown, then read it.
-                await Expect(box).ToHaveAttributeAsync("aria-expanded", "true", new() { Timeout = timeout });
-                await Expect(box).ToHaveAttributeAsync("aria-controls", new Regex(".+"), new() { Timeout = timeout });
-                var list = await box.GetAttributeAsync("aria-controls");
-                await p.Locator($"[id='{list}']").GetByRole(AriaRole.Option, new() { Name = option, Exact = true })
-                    .ClickAsync(new() { Timeout = timeout });
-                await Expect(box).ToHaveValueAsync(option, new() { Timeout = timeout });
-                break;
-            }
-            // A click times out with System.TimeoutException, a Playwright assertion with PlaywrightException.
-            catch (Exception e) when (attempt == 1 && e is TimeoutException or PlaywrightException)
-            {
-                await p.Keyboard.PressAsync("Escape");
-                await Expect(box).ToHaveAttributeAsync("aria-expanded", "false");
-            }
-        }
-    }
-
-    /// <summary>Close a tab that has nothing left to save; focus returns to the owning definition.</summary>
-    async Task CloseSavedTab(IPage p)
-    {
-        await Expect(Button(p, "Save")).ToBeDisabledAsync();
-        await SelectedViewTab(p).Locator(".xaf-close-tab-button:visible").ClickAsync();
-        await Expect(SelectedViewTab(p)).ToContainTextAsync("purchase-request");
-    }
-
-    /// <summary>Save the nested object's tab, then close it; focus returns to its owner (by default the definition).</summary>
-    async Task SaveAndCloseTab(IPage p, string owner = "purchase-request")
-    {
-        await Button(p, "Save").ClickAsync();
-        await Expect(Button(p, "Save")).ToBeDisabledAsync();   // saved: nothing pending
-        await SelectedViewTab(p).Locator(".xaf-close-tab-button:visible").ClickAsync();
-        await Expect(SelectedViewTab(p)).ToContainTextAsync(owner);
-    }
-
-    /// <summary>Run a choice action: one item runs on click, several drop down.</summary>
-    /// <summary>Run a choice action. Decide and Transition always open their menu (ShowItemsOnClick): wait for the item,
-    /// never guess. Start workflow runs its only item on click, or drops down when there are several.</summary>
-    async Task Choose(IPage p, string action, string item)
-    {
-        await Button(p, action).ClickAsync();
-        var choice = p.Locator(".dxbl-dropdown:visible, .dxbl-popup:visible, [role=menu]:visible").GetByText(item, new() { Exact = true }).Last;
-        if (action is "Decide" or "Transition")
-        {
-            // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
-            // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
-            // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
-            try
-            {
-                await choice.WaitForAsync();
-                await p.WaitForTimeoutAsync(300);
-                await choice.ClickAsync();
-            }
-            catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
-            return;
-        }
-        try { await choice.ClickAsync(new() { Timeout = 3000 }); }
-        catch (TimeoutException) { }   // single item: the click already ran it
-    }
-
-    async Task Decide(IPage p, string outcome)
-    {
-        await Choose(p, "Decide", outcome);
-        await Expect(Button(p, "Decide")).ToBeHiddenAsync();   // decided: no outcomes left for this task
-    }
-
-    async Task NewRequest(IPage p, string title, decimal amount)
-    {
-        await Nav(p, "Default", "Purchase Request");
-        await Button(p, "New").ClickAsync();
-        await p.GetByRole(AriaRole.Textbox, new() { Name = "Title" }).FillAsync(title);
-        await p.GetByRole(AriaRole.Spinbutton, new() { Name = "Amount" }).FillAsync(amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        await Button(p, "Save").ClickAsync();
-        await Expect(Button(p, "Start workflow")).ToBeVisibleAsync();
-    }
-
-    async Task OpenRequest(IPage p, string title)
-    {
-        await Nav(p, "Default", "Purchase Request");
-        await p.GetByRole(AriaRole.Gridcell, new() { Name = title, Exact = true }).ClickAsync();
-        await Expect(SelectedViewTab(p)).ToContainTextAsync(title);
-        await Refresh(p);   // the tab may be the one opened earlier
-    }
-
-    async Task OpenTask(IPage p, string subject, string stateKey)
-    {
-        await Nav(p, "Workflow", "Workflow Task");
-        await Row(p, subject, stateKey).GetByRole(AriaRole.Gridcell, new() { Name = subject, Exact = true }).ClickAsync();
-        try { await Expect(Button(p, "Decide")).ToBeVisibleAsync(); }
-        catch (PlaywrightException) { await Shot(p, $"zz-open-task-{stateKey}-failed"); throw; }
-    }
-
-    string ShotPath(string name)
-    {
-        var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, S.ScreenshotDir));
-        Directory.CreateDirectory(dir);
-        return Path.Combine(dir, name + ".png");
-    }
-
-    async Task Shot(IPage p, string name)
-    {
-        var path = ShotPath(name);
-        await p.ScreenshotAsync(new() { Path = path, Animations = ScreenshotAnimations.Disabled });
-        TestContext.AddTestAttachment(path);
     }
 }

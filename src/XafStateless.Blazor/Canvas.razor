@@ -1,0 +1,142 @@
+@using DevExpress.Blazor
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+
+<style>
+    .xafstateless-canvas { --canvas-bg: #fff; --canvas-fg: #3f3f46; --canvas-dot: #d4d4d8; --canvas-select: #0f6cbd;
+        position: relative; overflow: hidden; height: 460px; touch-action: none; user-select: none; cursor: grab;
+        color: var(--canvas-fg); background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 20px 20px var(--canvas-bg);
+        border: 1px solid var(--canvas-dot); border-radius: 6px; }
+    .dxbl-theme-dark .xafstateless-canvas { --canvas-bg: #18181b; --canvas-fg: #d4d4d8; --canvas-dot: #3f3f46; --canvas-select: #62abf5; }
+    .xafstateless-canvas:focus { outline: none; }
+    .xafstateless-canvas.dragging { cursor: grabbing; }
+    .xafstateless-canvas .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    .xafstateless-canvas svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+    .xafstateless-canvas .node { position: absolute; box-sizing: border-box; width: 180px; height: 60px; padding: 8px 14px; border: 2px solid;
+        border-radius: 8px; cursor: pointer; line-height: 1.35; }
+    .xafstateless-canvas .node .caption { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .xafstateless-canvas .node .kind { font-size: .8em; opacity: .8; }
+    .xafstateless-canvas .node.problem { border-style: dashed; border-color: #c62828 !important; }
+    .xafstateless-canvas .node:focus { outline: none; }
+    .xafstateless-canvas .node.selected, .xafstateless-canvas .node:focus-visible, .xafstateless-canvas .node.target { box-shadow: 0 0 0 3px var(--canvas-select); }
+    .xafstateless-canvas .port { position: absolute; right: -9px; top: 19px; box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%;
+        border: 2px solid var(--canvas-bg); background: var(--canvas-fg); cursor: crosshair; }
+    .xafstateless-canvas .port:hover { background: var(--canvas-select); }
+    .xafstateless-canvas .edge { cursor: pointer; outline: none; }
+    .xafstateless-canvas .edge .line { fill: none; stroke: currentColor; stroke-width: 1.8; }
+    .xafstateless-canvas .edge .hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
+    .xafstateless-canvas .edge text { fill: currentColor; stroke: var(--canvas-bg); stroke-width: 5px; paint-order: stroke; font-size: 13px; text-anchor: middle; }
+    .xafstateless-canvas .edge.selected, .xafstateless-canvas .edge:focus-visible { color: var(--canvas-select); }
+    .xafstateless-canvas .edge.selected .line, .xafstateless-canvas .edge:focus-visible .line { stroke-width: 3; }
+    .xafstateless-canvas .end { fill: var(--canvas-select); stroke: var(--canvas-bg); stroke-width: 2; cursor: crosshair; }
+</style>
+
+<div class="xafstateless-canvas-root">
+    <div role="toolbar" aria-label="Designer" style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">
+        @if (!Graph.ReadOnly)
+        {
+            @Tool("Add step", "Add a step and open it", Add, true)
+        }
+        @Tool("Open", "Open the selected step or action", Open, node != null || edge != null)
+        @if (!Graph.ReadOnly)
+        {
+            @Tool("Make initial", "Start the workflow at the selected step", SetInitial, node is { Initial: false })
+            @Tool("Remove", "Remove the selected step (with its actions) or action", Remove, node != null || edge != null)
+        }
+        <span style="width:12px;"></span>
+        @Tool("−", "Zoom out", () => Call("zoom", 0.8), true)
+        @Tool("+", "Zoom in", () => Call("zoom", 1.25), true)
+        @Tool("Fit", "Show the whole workflow", () => Call("fit"), true)
+    </div>
+    <div class="xafstateless-canvas" @ref="container" role="group" aria-label="Workflow designer"></div>
+    @if (failed)
+    {
+        <p class="xafstateless-canvas-missing">The designer's script (_content/XafStateless.Blazor/canvas.js) could not be loaded or failed; the browser's console has the error. The lists keep working.</p>
+    }
+    else if (!Graph.ReadOnly)
+    {
+        <div style="margin-top:6px;font-size:.85em;opacity:.8;">
+            Drag a step to move it, drag from its dot to another step to connect them, double-click to open. Ctrl + wheel zooms.
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public CanvasGraph Graph { get; set; } = CanvasGraph.Empty;
+    [Parameter] public CanvasViewItem Owner { get; set; } = default!;
+    [Inject] IJSRuntime JS { get; set; } = default!;
+
+    // The version makes browsers fetch the script again after a package update.
+    static readonly string Script = $"./_content/XafStateless.Blazor/canvas.js?v={typeof(Canvas).Assembly.ManifestModule.ModuleVersionId:N}";
+
+    ElementReference container;
+    DotNetObjectReference<Canvas>? self;
+    IJSObjectReference? module, canvas;
+    CanvasGraph? drawn;
+    string? selected, drawnSelected;
+    bool failed;
+
+    CanvasNode? node => Graph.Nodes.FirstOrDefault(n => n.Id == selected);
+    CanvasEdge? edge => Graph.Edges.FirstOrDefault(e => e.Id == selected);
+
+    RenderFragment Tool(string text, string label, Func<Task> click, bool enabled) =>
+        @<DxButton Text="@text" SizeMode="SizeMode.Small" RenderStyle="ButtonRenderStyle.Secondary" RenderStyleMode="ButtonRenderStyleMode.Outline"
+                   Enabled="enabled" Attributes="@(new Dictionary<string, object> { ["title"] = label, ["aria-label"] = text.Length == 1 ? label : text })" Click="@(() => click())" />;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await Guarded(async () =>
+        {
+            if (firstRender)
+            {
+                self = DotNetObjectReference.Create(this);
+                module = await JS.InvokeAsync<IJSObjectReference>("import", Script);
+                canvas = await module.InvokeAsync<IJSObjectReference>("create", container, self);
+            }
+            if (canvas == null || (ReferenceEquals(Graph, drawn) && selected == drawnSelected)) return;
+            (drawn, drawnSelected) = (Graph, selected);
+            await canvas.InvokeVoidAsync("render", Graph, selected);
+        });
+    }
+
+    async Task Add()
+    {
+        int[]? spot = null;
+        await Guarded(async () => { if (canvas != null) spot = await canvas.InvokeAsync<int[]>("freeSpot"); });
+        if (spot != null) selected = Owner.Add(spot[0], spot[1]) ?? selected;
+    }
+
+    Task Open() { if (selected != null) Owner.Open(selected); return Task.CompletedTask; }
+    Task SetInitial() { if (selected != null) Owner.SetInitial(selected); return Task.CompletedTask; }
+    Task Remove() { if (selected != null) Owner.Delete(selected); selected = null; return Task.CompletedTask; }
+    Task Call(string function, params object[] args) => Guarded(async () => { if (canvas != null) await canvas.InvokeVoidAsync(function, args); });
+
+    // ---- from canvas.js ----
+
+    [JSInvokable] public void OnSelect(string? id) { selected = drawnSelected = id; StateHasChanged(); }   // the script has drawn it already
+    [JSInvokable] public void OnMove(string id, int x, int y) { Owner.Move(id, x, y); StateHasChanged(); }
+    [JSInvokable] public void OnConnect(string from, string to) { selected = Owner.Connect(from, to) ?? selected; StateHasChanged(); }
+    [JSInvokable] public void OnReconnect(string id, string to) { Owner.Reconnect(id, to); StateHasChanged(); }
+    [JSInvokable] public void OnOpen(string id) => Owner.Open(id);
+    [JSInvokable] public void OnDelete(string id) { Owner.Delete(id); selected = null; StateHasChanged(); }
+
+    async Task Guarded(Func<Task> call)
+    {
+        try { await call(); }
+        catch (JSException)   // not loaded, or an error in it: say so instead of breaking the circuit
+        {
+            if (!failed) { failed = true; StateHasChanged(); }
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException) { }   // the page or the tab is gone
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Guarded(async () =>
+        {
+            if (canvas != null) { await canvas.InvokeVoidAsync("dispose"); await canvas.DisposeAsync(); }
+            if (module != null) await module.DisposeAsync();
+        });
+        self?.Dispose();
+    }
+}

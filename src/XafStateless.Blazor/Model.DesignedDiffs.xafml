@@ -3,10 +3,16 @@
   <Views>
     <DetailView Id="WorkflowDefinition_DetailView">
       <Items>
+        <CanvasViewItem Id="Canvas" IsNewNode="True" />
         <DiagramViewItem Id="Diagram" IsNewNode="True" />
       </Items>
       <Layout>
         <LayoutGroup Id="Main">
+          <TabbedGroup Id="Tabs">
+            <LayoutGroup Id="Design" Caption="Design" Index="-1" IsNewNode="True">
+              <LayoutItem Id="Canvas" ViewItem="Canvas" ShowCaption="False" Index="0" IsNewNode="True" />
+            </LayoutGroup>
+          </TabbedGroup>
           <LayoutItem Id="Diagram" ViewItem="Diagram" ShowCaption="False" Index="100" IsNewNode="True" />
         </LayoutGroup>
       </Layout>
