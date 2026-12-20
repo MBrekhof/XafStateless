@@ -1,0 +1,533 @@
+diff --git a/README.md b/README.md
+index f52be1c..a7fc030 100644
+--- a/README.md
++++ b/README.md
+@@ -23,6 +23,9 @@ next to it show the same unsaved work, and one Save or Publish stores all of it.
+ 
+ ![The Design tab: three steps connected by dragging](docs/screenshots/designer-canvas.png)
+ 
++Step by step, in the demo: [create a workflow](docs/scenarios/create-a-workflow.md) and
++[modify a workflow](docs/scenarios/modify-a-workflow.md).
++
+ ## Compared with XAF's StateMachine module
+ 
+ XAF's built-in StateMachine module was checked against the DevExpress documentation ([113713](https://docs.devexpress.com/eXpressAppFramework/113713), [113714](https://docs.devexpress.com/eXpressAppFramework/113714) and [113715](https://docs.devexpress.com/eXpressAppFramework/113715)).
+@@ -98,6 +101,8 @@ Coverage:
+   a caption, trigger, role, criteria or locked member draws as text, light and dark.
+ - The canvas: `CanvasTests` draws, configures and publishes a workflow in the demo without opening a tab or pressing Refresh;
+   `CanvasScriptTests` loads the canvas script into a blank page (no demo needed). `DefinitionPartTests` covers the popups.
++- The scenarios: `ScenarioTests` follows the two pages in [docs/scenarios](docs/scenarios) step by step and takes their
++  pictures (`scenario-*.png`; copy them to `docs/screenshots` after a change).
+ 
+ Host trial: the module was added to a second XAF host (its own job framework, Hangfire, Web API) by following
+ [docs/integrating.md](docs/integrating.md), with no module change; results and findings are in
+diff --git a/SESSION_HANDOFF.md b/SESSION_HANDOFF.md
+index 5023798..8cefac1 100644
+--- a/SESSION_HANDOFF.md
++++ b/SESSION_HANDOFF.md
+@@ -1,5 +1,13 @@
+ # Session handoff — 2026-12-20
+ 
++## Scenarios (CARD-3657) and Start workflow (CARD-3658)
++
++- `docs/scenarios/`: create a workflow, modify a workflow. `ScenarioTests` follows both and takes the pictures; change page and
++  test together. Scenario 2 changes `quick-approval` from scenario 1, not `purchase-request`.
++- **Behaviour change (CARD-3658):** Start workflow always opens its list, also with one workflow. Before, a click started the
++  first workflow by name when several were published. A host test that clicks Start once must pick the item. Goes out with
++  CARD-3655.
++
+ ## Graphical designer (CARD-3656)
+ 
+ - A definition has a **Design** tab (first tab; XAF reopens the user's last one): steps as boxes, actions as arrows. Add, move,
+diff --git a/docs/integrating.md b/docs/integrating.md
+index 50d354d..24ee76b 100644
+--- a/docs/integrating.md
++++ b/docs/integrating.md
+@@ -345,8 +345,8 @@ public class PurchaseRequest : BaseObject, IWorkflowSubject
+   text is the current state's caption, so list views can show and filter on it. Opening it shows the instance with the
+   diagram of the version it runs on, its current state highlighted.
+ - On a subject's detail view, the module adds the **Start workflow** action (Published definitions whose target type is
+-  this class) and the **Transition** action (the manual transitions the user may fire now). Both are hidden from a user
+-  without Write on the subject.
++  this class) and the **Transition** action (the manual transitions the user may fire now). Both open their list on a
++  click, also when it holds one item, and both are hidden from a user without Write on the subject.
+ - A subject cannot be deleted while its workflow is in a non-Final state (see the guards in step 3). Before its workflow
+   starts, the fields its definitions lock in their initial state are locked (step 3); the detail view disables their
+   editors too.
+@@ -628,7 +628,8 @@ screen (XSM-033). The demo's `StartRequestsScreen` (`XafStateless.Demo.Module/Bu
+ 
+ Run the host, log on as a designer, and open **Workflow > Workflow Definition**. Create a definition for the subject
+ class, on the Design tab or in the States and Transitions lists, and publish it: the diagram draws under the tabs. Then, as a participant, open a subject
+-and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo.
++and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo. For your users, the
++[two scenarios](scenarios/create-a-workflow.md) show creating and modifying a workflow step by step.
+ 
+ ## Limits
+ 
+diff --git a/docs/scenarios/create-a-workflow.md b/docs/scenarios/create-a-workflow.md
+new file mode 100644
+index 0000000..8d9ab5f
+--- /dev/null
++++ b/docs/scenarios/create-a-workflow.md
+@@ -0,0 +1,74 @@
++# Scenario 1: create a workflow
++
++You build `quick-approval` for purchase requests: someone submits a request, an approver approves or rejects it, and an
++approved request is marked as ordered. About ten minutes, no code.
++
++You need the demo running ([How to run](../../README.md#how-to-run)). All passwords are empty.
++
++## 1. Start the definition
++
++1. Log in as `designer`.
++2. Open **Workflow > Workflow Definition** and click **New**.
++3. **Name**: `quick-approval`. **Target Type Name**: Purchase Request.
++4. Open the **Design** tab.
++
++## 2. Add the steps
++
++**Add step** opens a popup for the new step. Fill it in and click **Close**. Nothing is stored until you save, publish or
++run a dry run.
++
++| Order | Key | Caption | Kind | Also |
++|---|---|---|---|---|
++| 1 | `draft` | Draft | Manual | the first step you add is the initial one |
++| 2 | `review` | Review | Task | **Task Role**: Approvers; one effect, below |
++| 3 | `approved` | Approved | Final | one effect, below |
++| 4 | `rejected` | Rejected | Final | click **Review** before **Add step**, so the new step lands under Approved |
++
++An effect is what a step does when a request enters it. Click **New** under **Effects** in the step's popup:
++
++| Step | Kind | Target | Value |
++|---|---|---|---|
++| Review | Notify | Approvers | `Please review {Title}` |
++| Approved | Set field | Ordered | `true` |
++
++![The popup of the Review step: a Task for Approvers with one Notify effect](../screenshots/scenario-create-step.png)
++
++Steps with a dashed red border are not finished yet. Here they only miss their connections.
++
++## 3. Connect them
++
++Drag from the dot on the right of a step to the next step. The new arrow is called "Next": double-click that word, fill in
++**Action name** and close the popup. Do this three times:
++
++| From | To | Action name |
++|---|---|---|
++| Draft | Review | `Submit` |
++| Review | Approved | `Approve` |
++| Review | Rejected | `Reject` |
++
++The action names are what users see: Submit under **Transition** on the request, Approve and Reject under **Decide** on the
++task.
++
++![The finished drawing: Draft, Review, and from there Approved or Rejected](../screenshots/scenario-create-drawn.png)
++
++## 4. Try it out and publish
++
++1. Click **Dry run**, type `Submit; Approve` in **Path** and click **OK**. **Result** shows the steps it went through. This
++   saves the draft, but starts nothing. Click **Cancel** to close the popup.
++2. Click **Publish**. Version 1 is now in use and can no longer be edited.
++
++![The dry run: Submit leads to review, Approve leads to approved](../screenshots/scenario-create-dry-run.png)
++
++If **Publish** is grey, hover over it: the tooltip names the first problem.
++
++## 5. Use it
++
++1. In another browser (or a private window), log in as `approver`.
++2. **Purchase Request > New**: Title `Office chairs`, Amount 50, **Save**.
++3. **Start workflow > quick-approval**, then **Transition > Submit**. The request is now in Review.
++4. The task waits under **Workflow > Workflow Task**. To see the workflow finish, open the task and choose **Decide >
++   Approve**: the request goes to Approved and **Ordered** is checked.
++
++Going on with scenario 2? Then skip step 4: it shows what happens to a request that is still in Review.
++
++Next: [Scenario 2: modify a workflow](modify-a-workflow.md)
+diff --git a/docs/scenarios/modify-a-workflow.md b/docs/scenarios/modify-a-workflow.md
+new file mode 100644
+index 0000000..6eb3e54
+--- /dev/null
++++ b/docs/scenarios/modify-a-workflow.md
+@@ -0,0 +1,56 @@
++# Scenario 2: modify a workflow
++
++Finance must also approve. You add that step to the `quick-approval` workflow from
++[scenario 1](create-a-workflow.md). Requests that are already running are not affected.
++
++A published version cannot be edited. You make a new version, change that, and publish it.
++
++## 1. Make a new version
++
++1. Log in as `designer`, open **Workflow > Workflow Definition** and open `quick-approval`.
++2. Click **New version**. Version 2 opens as a draft, with the same steps in the same places.
++3. Open the **Design** tab.
++
++A workflow has one draft at a time. To throw the draft away, use **Delete**; version 1 stays in use.
++
++## 2. Add the Finance step
++
++Click **Review**, then **Add step**: Key `finance`, Caption Finance, Kind Task, **Task Role** Approvers. Click **Close**.
++
++The demo has no separate finance role, so Approvers decides this one too.
++
++## 3. Send Approve to Finance
++
++Click the word **Approve** on the arrow. A dot appears at the arrow's end: drag it from Approved to Finance.
++
++![Approve now leads to Finance; Finance and Approved have a dashed red border](../screenshots/scenario-modify-problem.png)
++
++Two steps turn red: Finance has no way out, and nothing leads to Approved any more. **Publish** is grey until both are
++fixed.
++
++## 4. Make room
++
++Drag **Approved** one place to the right, then drag **Finance** to where Approved was. **Fit** brings everything into
++view, and the **−** button zooms out if you need more space.
++
++## 5. Connect Finance and publish
++
++| From | To | Action name |
++|---|---|---|
++| Finance | Approved | `Approve` |
++| Finance | Rejected | `Reject` |
++
++![Version 2: Review leads to Finance, and Finance to Approved or Rejected](../screenshots/scenario-modify-drawn.png)
++
++Click **Publish**. Version 2 is now in use and version 1 is retired.
++
++There is no undo in the drawing. To go back to the last saved state, close the tab without saving.
++
++## 6. See the difference
++
++As `approver`:
++
++1. Under **Workflow > Workflow Task**, open the review task of `Office chairs`, which started on version 1. After
++   **Decide > Approve** the request goes straight to Approved.
++2. Make a new request `Projector`, **Start workflow > quick-approval**, **Transition > Submit**, and approve its review
++   task. A second task appears, for Finance. Approve that one too, and the request goes to Approved.
+diff --git a/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs b/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs
+index 2c79ecd..9e7e0d5 100644
+--- a/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs
++++ b/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs
+@@ -21,7 +21,8 @@ public sealed class SubjectWorkflowController : ViewController<DetailView>
+     {
+         TargetObjectType = typeof(IWorkflowSubject);
+         start = new SingleChoiceAction(this, StartId, PredefinedCategory.Edit)
+-        { Caption = "Start workflow", ItemType = SingleChoiceActionItemType.ItemIsOperation };
++        // ShowItemsOnClick: without it a click runs the first workflow by name, and a start cannot be taken back (CARD-3658).
++        { Caption = "Start workflow", ItemType = SingleChoiceActionItemType.ItemIsOperation, ShowItemsOnClick = true };
+         start.Execute += (_, e) => Run(c => runtime!.Start(c, SubjectType, Subject!.ID, (string)e.SelectedChoiceActionItem.Data));
+         transition = new SingleChoiceAction(this, TransitionId, PredefinedCategory.Edit)
+         { Caption = "Transition", ItemType = SingleChoiceActionItemType.ItemIsOperation, ShowItemsOnClick = true };
+diff --git a/tests/XafStateless.E2E/CanvasTest.cs b/tests/XafStateless.E2E/CanvasTest.cs
+new file mode 100644
+index 0000000..715175a
+--- /dev/null
++++ b/tests/XafStateless.E2E/CanvasTest.cs
+@@ -0,0 +1,48 @@
++using System.Text.RegularExpressions;
++using Microsoft.Playwright;
++
++namespace XafStateless.E2E;
++
++/// <summary>Base of the tests that use the designer's canvas (CARD-3656) on <c>Page</c>: one helper per gesture.</summary>
++public abstract class CanvasTest : DemoTest
++{
++    protected ILocator Canvas => Page.Locator(".xafstateless-canvas:visible");
++    protected ILocator Design => Page.GetByRole(AriaRole.Tab, new() { Name = "Design", Exact = true });   // XAF reopens the user's last tab
++    protected ILocator Step(string caption) => Canvas.Locator(".node").Filter(new() { HasTextString = caption });
++    protected ILocator Action(string label) => Canvas.GetByRole(AriaRole.Button, new() { NameRegex = new Regex($"^Action {label}:") });
++    protected ILocator Tool(string name) => Page.GetByRole(AriaRole.Toolbar, new() { Name = "Designer" }).GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
++
++    protected async Task AddStep(string key, string caption, string? kind = null, Func<Task>? configure = null)
++    {
++        await Tool("Add step").ClickAsync();
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync(key);
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync(caption);
++        if (kind != null) await Pick(Page, "Kind", kind);
++        if (kind == "Task") await Pick(Page, "Task Role", "Approvers");
++        if (configure != null) await configure();
++        await ClosePopup(Page);
++        await Expect(Step(caption)).ToBeVisibleAsync();
++    }
++
++    protected async Task<(float X, float Y)> Centre(ILocator l)
++    {
++        await Canvas.ScrollIntoViewIfNeededAsync();   // the mouse does not scroll by itself
++        LocatorBoundingBoxResult? b = null;
++        await Until("the element has a place", async () => (b = await l.BoundingBoxAsync()) != null);   // null while a redraw replaces it
++        return (b!.X + b.Width / 2, b.Y + b.Height / 2);
++    }
++
++    protected async Task Drag(ILocator from, (float X, float Y) to)
++    {
++        var (x, y) = await Centre(from);
++        // Right after a popup closes, XAF's "Loading..." overlay still covers the page for a moment and would take the press.
++        await Until("the canvas is uncovered", () => Page.EvaluateAsync<bool>(
++            "({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.xafstateless-canvas')", new { x = (double)x, y = (double)y }));
++        await Page.Mouse.MoveAsync(x, y);
++        await Page.Mouse.DownAsync();
++        await Page.Mouse.MoveAsync(to.X, to.Y, new() { Steps = 8 });
++        await Page.Mouse.UpAsync();
++    }
++
++    protected async Task Connect(string from, string to) => await Drag(Step(from).Locator(".port"), await Centre(Step(to)));
++}
+diff --git a/tests/XafStateless.E2E/CanvasTests.cs b/tests/XafStateless.E2E/CanvasTests.cs
+index 8c4a3b0..fd55953 100644
+--- a/tests/XafStateless.E2E/CanvasTests.cs
++++ b/tests/XafStateless.E2E/CanvasTests.cs
+@@ -5,43 +5,8 @@ namespace XafStateless.E2E;
+ 
+ /// <summary>The graphical designer (CARD-3656) in the running demo: a workflow drawn, configured, saved and published on one
+ /// screen, with no tab opened and no Refresh.</summary>
+-public class CanvasTests : DemoTest
++public class CanvasTests : CanvasTest
+ {
+-    ILocator Canvas => Page.Locator(".xafstateless-canvas:visible");
+-    ILocator Design => Page.GetByRole(AriaRole.Tab, new() { Name = "Design", Exact = true });   // XAF reopens the user's last tab
+-    ILocator Step(string caption) => Canvas.Locator(".node").Filter(new() { HasTextString = caption });
+-    ILocator Action(string label) => Canvas.GetByRole(AriaRole.Button, new() { NameRegex = new Regex($"^Action {label}:") });
+-    ILocator Tool(string name) => Page.GetByRole(AriaRole.Toolbar, new() { Name = "Designer" }).GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+-
+-    async Task AddStep(string key, string caption, string? kind = null)
+-    {
+-        await Tool("Add step").ClickAsync();
+-        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync(key);
+-        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync(caption);
+-        if (kind != null) await Pick(Page, "Kind", kind);
+-        if (kind == "Task") await Pick(Page, "Task Role", "Approvers");
+-        await ClosePopup(Page);
+-        await Expect(Step(caption)).ToBeVisibleAsync();
+-    }
+-
+-    async Task<(float X, float Y)> Centre(ILocator l)
+-    {
+-        LocatorBoundingBoxResult? b = null;
+-        await Until("the element has a place", async () => (b = await l.BoundingBoxAsync()) != null);   // null while a redraw replaces it
+-        return (b!.X + b.Width / 2, b.Y + b.Height / 2);
+-    }
+-
+-    async Task Drag(ILocator from, (float X, float Y) to)
+-    {
+-        var (x, y) = await Centre(from);
+-        await Page.Mouse.MoveAsync(x, y);
+-        await Page.Mouse.DownAsync();
+-        await Page.Mouse.MoveAsync(to.X, to.Y, new() { Steps = 8 });
+-        await Page.Mouse.UpAsync();
+-    }
+-
+-    async Task Connect(string from, string to) => await Drag(Step(from).Locator(".port"), await Centre(Step(to)));
+-
+     [Test]
+     public async Task A_workflow_is_drawn_configured_and_published_on_one_screen()
+     {
+diff --git a/tests/XafStateless.E2E/DemoTest.cs b/tests/XafStateless.E2E/DemoTest.cs
+index c17b78d..f011686 100644
+--- a/tests/XafStateless.E2E/DemoTest.cs
++++ b/tests/XafStateless.E2E/DemoTest.cs
+@@ -129,29 +129,22 @@ public abstract class DemoTest : PageTest
+         await Expect(Popup(p)).ToBeVisibleAsync();
+     }
+ 
+-    /// <summary>Run a choice action: one item runs on click, several drop down.</summary>
+-    /// <summary>Run a choice action. Decide and Transition always open their menu (ShowItemsOnClick): wait for the item,
+-    /// never guess. Start workflow runs its only item on click, or drops down when there are several.</summary>
++    /// <summary>Run a choice action. Start workflow, Decide and Transition always open their menu (ShowItemsOnClick): wait for
++    /// the item, never guess.</summary>
+     protected async Task Choose(IPage p, string action, string item)
+     {
+         await Button(p, action).ClickAsync();
+         var choice = p.Locator(".dxbl-dropdown:visible, .dxbl-popup:visible, [role=menu]:visible").GetByText(item, new() { Exact = true }).Last;
+-        if (action is "Decide" or "Transition")
++        // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
++        // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
++        // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
++        try
+         {
+-            // XSM-029: clicking a menu item within milliseconds of the menu appearing sometimes executed its neighbour
+-            // (Approve clicked, Reject executed; about 1 run in 8). A 300 ms pause avoided the observed misrouting in
+-            // repeated runs (32/32 with a pause); the underlying cause remains unconfirmed.
+-            try
+-            {
+-                await choice.WaitForAsync();
+-                await p.WaitForTimeoutAsync(300);
+-                await choice.ClickAsync();
+-            }
+-            catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
+-            return;
++            await choice.WaitForAsync();
++            await p.WaitForTimeoutAsync(300);
++            await choice.ClickAsync();
+         }
+-        try { await choice.ClickAsync(new() { Timeout = 3000 }); }
+-        catch (TimeoutException) { }   // single item: the click already ran it
++        catch (TimeoutException) { await Shot(p, $"zz-choose-{action}-{item}-failed"); throw; }
+     }
+ 
+     protected async Task Decide(IPage p, string outcome)
+diff --git a/tests/XafStateless.E2E/ScenarioTests.cs b/tests/XafStateless.E2E/ScenarioTests.cs
+new file mode 100644
+index 0000000..9b1ed6e
+--- /dev/null
++++ b/tests/XafStateless.E2E/ScenarioTests.cs
+@@ -0,0 +1,158 @@
++using System.Text.RegularExpressions;
++using Microsoft.Playwright;
++
++namespace XafStateless.E2E;
++
++/// <summary>Follows docs/scenarios step by step and takes their pictures (scenario-*.png, copied to docs/screenshots by hand):
++/// change the pages and this test together. Needs a database without a quick-approval workflow.</summary>
++public class ScenarioTests : CanvasTest
++{
++    const string Name = "quick-approval", First = "Office chairs", Second = "Projector";
++
++    /// <summary>An effect in the open step popup.</summary>
++    async Task AddEffect(string kind, string target, string value)
++    {
++        await Popup(Page).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
++        await Expect(Page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);
++        if (kind != "Notify") await Pick(Page, "Kind", kind);   // Notify is the default
++        await Pick(Page, "Target*", target);
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Value", Exact = true }).FillAsync(value);
++        await ClosePopup(Page, 1);
++    }
++
++    /// <summary>Draws an action and names it.</summary>
++    async Task ConnectAs(string from, string to, string action)
++    {
++        await Connect(from, to);
++        await Action("Next").Locator("text").DblClickAsync();
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Action name*" }).FillAsync(action);
++        await ClosePopup(Page);
++        await Expect(Canvas.GetByRole(AriaRole.Button, new() { Name = $"Action {action}: {from} to {to}" })).ToHaveCountAsync(1);
++    }
++
++    async Task DrawingShot(string name) =>
++        await Canvas.ScreenshotAsync(new() { Path = ShotPath(name), Animations = ScreenshotAnimations.Disabled });
++
++    async Task StartAndSubmit(IPage approver, string title)
++    {
++        await NewRequest(approver, title, 50);
++        await Choose(approver, "Start workflow", Name);
++        await Choose(approver, "Transition", "Submit");
++        await Expect(WorkflowLink(approver, "Review")).ToBeVisibleAsync();
++    }
++
++    [Test]
++    public async Task Create_a_workflow_then_modify_it()
++    {
++        SetDefaultExpectTimeout(S.TimeoutMs);
++        var approver = await LogIn(await (await Browser.NewContextAsync(ContextOptions())).NewPageAsync(), S.Approver);
++        await CloseAllTabs(approver);
++        await LogIn(Page, S.Designer);
++        await CloseAllTabs(Page);
++        try
++        {
++            await Create(approver);
++            await Modify(approver);
++        }
++        catch { await Shot(Page, "zz-scenario-designer"); await Shot(approver, "zz-scenario-approver"); throw; }
++    }
++
++    /// <summary>docs/scenarios/create-a-workflow.md</summary>
++    async Task Create(IPage approver)
++    {
++        // 1. The definition.
++        await Nav(Page, "Workflow", "Workflow Definition");
++        await Button(Page, "New").ClickAsync();
++        await Page.GetByRole(AriaRole.Textbox, new() { Name = "Name*" }).FillAsync(Name);
++        await Pick(Page, "Target Type Name*", "Purchase Request");
++        await Design.ClickAsync();
++
++        // 2. The steps.
++        await AddStep("draft", "Draft");
++        await AddStep("review", "Review", "Task", async () =>
++        {
++            await AddEffect("Notify", "Approvers", "Please review {Title}");
++            await Shot(Page, "scenario-create-step");
++        });
++        await AddStep("approved", "Approved", "Final", () => AddEffect("Set field", "Ordered", "true"));
++        await Step("Review").ClickAsync();
++        await AddStep("rejected", "Rejected", "Final");
++        await Tool("Fit").ClickAsync();
++
++        // 3. The actions.
++        await ConnectAs("Draft", "Review", "Submit");
++        await ConnectAs("Review", "Approved", "Approve");
++        await ConnectAs("Review", "Rejected", "Reject");
++        await DrawingShot("scenario-create-drawn");
++
++        // 4. Dry run, publish.
++        await Expect(Canvas.Locator(".node.problem")).ToHaveCountAsync(0);
++        await Button(Page, "Dry run").ClickAsync();
++        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Path" }).FillAsync("Submit; Approve");
++        await Popup(Page).GetByRole(AriaRole.Button, new() { Name = "OK", Exact = true }).ClickAsync();
++        await Expect(Popup(Page).GetByLabel("Result")).ToHaveValueAsync(new Regex("draft --Submit--> review\\s+review --Approve--> approved"));
++        await Shot(Page, "scenario-create-dry-run");
++        await Popup(Page).GetByRole(AriaRole.Button, new() { Name = "Cancel", Exact = true }).ClickAsync();
++        await Button(Page, "Publish").ClickAsync();
++        await Expect(Alert(Page, $"'{Name}' v1 published.")).ToBeVisibleAsync();
++
++        // 5. Run it: this request stays in Review for the second scenario.
++        await StartAndSubmit(approver, First);
++    }
++
++    /// <summary>docs/scenarios/modify-a-workflow.md</summary>
++    async Task Modify(IPage approver)
++    {
++        // 1. A new version.
++        await Nav(Page, "Workflow", "Workflow Definition");
++        await Row(Page, Name, "Published").GetByRole(AriaRole.Gridcell, new() { Name = Name, Exact = true }).ClickAsync();
++        await Button(Page, "New version").ClickAsync();
++        await Expect(Page.GetByRole(AriaRole.Spinbutton, new() { Name = "Version" })).ToHaveValueAsync("2");
++        await Design.ClickAsync();
++        await Expect(Tool("Add step")).ToBeVisibleAsync();
++
++        // 2. The new step.
++        await Step("Review").ClickAsync();
++        await AddStep("finance", "Finance", "Task");
++
++        // 3. Approve goes to Finance, which has no way out yet: marked, and Publish is off.
++        await Action("Approve").Locator("text").ClickAsync();
++        await Drag(Canvas.Locator("[data-end]"), await Centre(Step("Finance")));
++        await Expect(Action("Approve")).ToHaveAttributeAsync("aria-label", "Action Approve: Review to Finance");
++        await Expect(Step("Finance")).ToHaveClassAsync(new Regex("problem"));
++        await Expect(Button(Page, "Publish")).ToBeDisabledAsync();
++        await DrawingShot("scenario-modify-problem");
++
++        // 4. Tidy up: Approved makes room, Finance takes its place. (Before that, its arrows would run behind Rejected.)
++        await Tool("Zoom out").ClickAsync();
++        var (gapX, gapY) = await Centre(Step("Approved"));
++        var column = gapX - (await Centre(Step("Review"))).X;
++        await Drag(Step("Approved"), (gapX + column, gapY));
++        await Until("Approved has made room", async () => (await Centre(Step("Approved"))).X > gapX + column * 0.6);
++        await Drag(Step("Finance"), (gapX, gapY));
++        await Until("Finance is in the gap", async () => Math.Abs((await Centre(Step("Finance"))).Y - gapY) < 30);
++        await Tool("Fit").ClickAsync();
++
++        // 5. Its two outcomes.
++        await ConnectAs("Finance", "Approved", "Approve");
++        await ConnectAs("Finance", "Rejected", "Reject");
++        await Expect(Canvas.Locator(".node.problem")).ToHaveCountAsync(0);
++        await DrawingShot("scenario-modify-drawn");
++        await Button(Page, "Publish").ClickAsync();
++        await Expect(Alert(Page, $"'{Name}' v2 published.")).ToBeVisibleAsync();
++
++        // 6. The running request finishes on v1; a new one passes Finance.
++        await OpenTask(approver, First, "review");
++        await Decide(approver, "Approve");
++        await OpenRequest(approver, First);
++        await Expect(WorkflowLink(approver, "Approved")).ToBeVisibleAsync();
++        await StartAndSubmit(approver, Second);
++        await OpenTask(approver, Second, "review");
++        await Decide(approver, "Approve");
++        await OpenTask(approver, Second, "finance");
++        await Decide(approver, "Approve");
++        await OpenRequest(approver, Second);
++        await Expect(WorkflowLink(approver, "Approved")).ToBeVisibleAsync();
++        await Expect(approver.GetByRole(AriaRole.Checkbox, new() { Name = "Ordered", Exact = true })).ToBeCheckedAsync();
++    }
++}

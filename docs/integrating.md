@@ -345,8 +345,8 @@ public class PurchaseRequest : BaseObject, IWorkflowSubject
   text is the current state's caption, so list views can show and filter on it. Opening it shows the instance with the
   diagram of the version it runs on, its current state highlighted.
 - On a subject's detail view, the module adds the **Start workflow** action (Published definitions whose target type is
-  this class) and the **Transition** action (the manual transitions the user may fire now). Both are hidden from a user
-  without Write on the subject.
+  this class) and the **Transition** action (the manual transitions the user may fire now). Both open their list on a
+  click, also when it holds one item, and both are hidden from a user without Write on the subject.
 - A subject cannot be deleted while its workflow is in a non-Final state (see the guards in step 3). Before its workflow
   starts, the fields its definitions lock in their initial state are locked (step 3); the detail view disables their
   editors too.
@@ -628,7 +628,8 @@ screen (XSM-033). The demo's `StartRequestsScreen` (`XafStateless.Demo.Module/Bu
 
 Run the host, log on as a designer, and open **Workflow > Workflow Definition**. Create a definition for the subject
 class, on the Design tab or in the States and Transitions lists, and publish it: the diagram draws under the tabs. Then, as a participant, open a subject
-and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo.
+and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo. For your users, the
+[two scenarios](scenarios/create-a-workflow.md) show creating and modifying a workflow step by step.
 
 ## Limits
 

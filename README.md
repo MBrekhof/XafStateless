@@ -23,6 +23,9 @@ next to it show the same unsaved work, and one Save or Publish stores all of it.
 
 ![The Design tab: three steps connected by dragging](docs/screenshots/designer-canvas.png)
 
+Step by step, in the demo: [create a workflow](docs/scenarios/create-a-workflow.md) and
+[modify a workflow](docs/scenarios/modify-a-workflow.md).
+
 ## Compared with XAF's StateMachine module
 
 XAF's built-in StateMachine module was checked against the DevExpress documentation ([113713](https://docs.devexpress.com/eXpressAppFramework/113713), [113714](https://docs.devexpress.com/eXpressAppFramework/113714) and [113715](https://docs.devexpress.com/eXpressAppFramework/113715)).
@@ -98,6 +101,8 @@ Coverage:
   a caption, trigger, role, criteria or locked member draws as text, light and dark.
 - The canvas: `CanvasTests` draws, configures and publishes a workflow in the demo without opening a tab or pressing Refresh;
   `CanvasScriptTests` loads the canvas script into a blank page (no demo needed). `DefinitionPartTests` covers the popups.
+- The scenarios: `ScenarioTests` follows the two pages in [docs/scenarios](docs/scenarios) step by step and takes their
+  pictures (`scenario-*.png`; copy them to `docs/screenshots` after a change).
 
 Host trial: the module was added to a second XAF host (its own job framework, Hangfire, Web API) by following
 [docs/integrating.md](docs/integrating.md), with no module change; results and findings are in

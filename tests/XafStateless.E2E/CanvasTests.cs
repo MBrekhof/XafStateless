@@ -5,43 +5,8 @@ namespace XafStateless.E2E;
 
 /// <summary>The graphical designer (CARD-3656) in the running demo: a workflow drawn, configured, saved and published on one
 /// screen, with no tab opened and no Refresh.</summary>
-public class CanvasTests : DemoTest
+public class CanvasTests : CanvasTest
 {
-    ILocator Canvas => Page.Locator(".xafstateless-canvas:visible");
-    ILocator Design => Page.GetByRole(AriaRole.Tab, new() { Name = "Design", Exact = true });   // XAF reopens the user's last tab
-    ILocator Step(string caption) => Canvas.Locator(".node").Filter(new() { HasTextString = caption });
-    ILocator Action(string label) => Canvas.GetByRole(AriaRole.Button, new() { NameRegex = new Regex($"^Action {label}:") });
-    ILocator Tool(string name) => Page.GetByRole(AriaRole.Toolbar, new() { Name = "Designer" }).GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
-
-    async Task AddStep(string key, string caption, string? kind = null)
-    {
-        await Tool("Add step").ClickAsync();
-        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Key*" }).FillAsync(key);
-        await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Caption*" }).FillAsync(caption);
-        if (kind != null) await Pick(Page, "Kind", kind);
-        if (kind == "Task") await Pick(Page, "Task Role", "Approvers");
-        await ClosePopup(Page);
-        await Expect(Step(caption)).ToBeVisibleAsync();
-    }
-
-    async Task<(float X, float Y)> Centre(ILocator l)
-    {
-        LocatorBoundingBoxResult? b = null;
-        await Until("the element has a place", async () => (b = await l.BoundingBoxAsync()) != null);   // null while a redraw replaces it
-        return (b!.X + b.Width / 2, b.Y + b.Height / 2);
-    }
-
-    async Task Drag(ILocator from, (float X, float Y) to)
-    {
-        var (x, y) = await Centre(from);
-        await Page.Mouse.MoveAsync(x, y);
-        await Page.Mouse.DownAsync();
-        await Page.Mouse.MoveAsync(to.X, to.Y, new() { Steps = 8 });
-        await Page.Mouse.UpAsync();
-    }
-
-    async Task Connect(string from, string to) => await Drag(Step(from).Locator(".port"), await Centre(Step(to)));
-
     [Test]
     public async Task A_workflow_is_drawn_configured_and_published_on_one_screen()
     {

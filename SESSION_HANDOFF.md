@@ -1,5 +1,13 @@
 # Session handoff — 2026-12-20
 
+## Scenarios (CARD-3657) and Start workflow (CARD-3658)
+
+- `docs/scenarios/`: create a workflow, modify a workflow. `ScenarioTests` follows both and takes the pictures; change page and
+  test together. Scenario 2 changes `quick-approval` from scenario 1, not `purchase-request`.
+- **Behaviour change (CARD-3658):** Start workflow always opens its list, also with one workflow. Before, a click started the
+  first workflow by name when several were published. A host test that clicks Start once must pick the item. Goes out with
+  CARD-3655.
+
 ## Graphical designer (CARD-3656)
 
 - A definition has a **Design** tab (first tab; XAF reopens the user's last one): steps as boxes, actions as arrows. Add, move,
