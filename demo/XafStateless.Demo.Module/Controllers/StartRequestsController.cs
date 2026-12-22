@@ -20,7 +20,7 @@ public sealed class StartRequestsController : ObjectViewController<DetailView, S
 
     public StartRequestsController()
     {
-        start = new SimpleAction(this, StartId, PredefinedCategory.Edit) { Caption = "Start", ImageName = "Action_Start" };
+        start = new SimpleAction(this, StartId, PredefinedCategory.Edit) { Caption = "Start", ImageName = "Action_Debug_Start" };
         start.Execute += Start_Execute;
     }
 

@@ -5,3 +5,4 @@
 | CARD-3652 (DX-262, DevExpress 26.2.3) | 1 implementation (Mistral Vibe) | 0/0/1 | 0 / 0 (1 accepted risk) | 5.8 min | 2,074,664 | no blind round | A role that reads instances but not definitions now sees locked editors enabled; the save is still refused |
 | CARD-3656 (graphical designer) | 1 implementation (Mistral Vibe; it also wrote the plan) | 0/2/3 | 3 / 1 (1 accepted risk) | 6.3 min | 2,926,530 | no blind round | An error inside the canvas script after loading would break the circuit |
 | CARD-3657 + CARD-3658 (scenarios; Start workflow list) | 1 implementation (Mistral Vibe) | 0/0/1 | 1 / 0 | 4.6 min | 897,398 | no blind round | The scenario test needs a freshly seeded database, not just one without its workflow |
+| CARD-3653 (list cells, demo icon) | 1 implementation (agy, gemini-4-neon-high) | 0/3/2 | 4 / 0 (1 accepted risk) | 8.0 min | 171,808 | no blind round | The override could go altogether; the icon test passed on a missing icon |

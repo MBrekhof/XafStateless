@@ -7,7 +7,7 @@
     <Items>
       <Item Id="Default">
         <Items>
-          <Item Id="StartRequests" Caption="Start requests" ImageName="Action_Start" View="StartRequestsScreen_DetailView" IsNewNode="True" />
+          <Item Id="StartRequests" Caption="Start requests" ImageName="Action_Debug_Start" View="StartRequestsScreen_DetailView" IsNewNode="True" />
         </Items>
       </Item>
     </Items>
