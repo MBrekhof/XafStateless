@@ -127,8 +127,9 @@ sealed class PermissionJudge(EFCoreObjectSpace space, IRequestSecurityStrategy s
         var enabled = option.EnableSecurity;
         try
         {
+            // Single: a text with several criteria (a; b) cannot be judged, as in CriteriaOperator.Parse.
             var filter = CriteriaOperator.And([.. type.KeyMembers.Select(k => new BinaryOperator(k.Name, k.GetValue(record))),
-                .. criteria.Select(c => CriteriaParser.Parse(new Lexer(space, c), out _)[0])]);
+                .. criteria.Select(c => CriteriaParser.Parse(new Lexer(space, c), out _).Single())]);
             option.EnableSecurity = false;
             return space.GetObjectsCount(type.Type, filter) > 0;
         }

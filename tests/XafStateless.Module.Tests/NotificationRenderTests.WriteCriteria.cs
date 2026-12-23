@@ -112,7 +112,7 @@ public partial class NotificationRenderTests
         Check(user, security, flow, someoneElse, others);
     }
 
-    public static TheoryData<string, bool> Grants() => new() { { "admin", true }, { "type", true }, { "read", false }, { "member", true }, { "my member", true }, { "not my member", false }, { "no-sql", false }, { "no-member", false }, { "sql-error", false }, { "blank", true } };
+    public static TheoryData<string, bool> Grants() => new() { { "admin", true }, { "type", true }, { "read", false }, { "member", true }, { "my member", true }, { "not my member", false }, { "no-sql", false }, { "no-member", false }, { "sql-error", false }, { "blank", true }, { "several", false } };
 
     /// <summary>Grants that do not depend on the record answer as CanWrite does (Write on one member is
     /// enough, as before; its criteria count). Criteria without an SQL form refuse.</summary>
@@ -130,6 +130,7 @@ public partial class NotificationRenderTests
                 case "not my member": r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Write, "Title", NotMine, SecurityPermissionState.Allow); break;
                 case "no-sql": Write(r, "[Summary] <> 'x'"); break;   // calculated: true in memory
                 case "sql-error": Write(r, "[Amount] / ([Amount] - 12) > 1"); break;   // the amount is 12
+                case "several": Write(r, "[Amount] = 12; [Amount] = 999"); break;   // DevExpress refuses more than one
                 case "blank": Write(r, " "); break;
                 case "no-member": Write(r, "[NoSuchMember] = 1"); break;
             }

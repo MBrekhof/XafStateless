@@ -180,8 +180,9 @@ public static class WorkflowNotifications
     static bool Stored(ITypesInfo types, object owner, string? member) =>
         member != null && types.FindTypeInfo(owner.GetType()).FindMember(member) is { IsPersistent: true };
 
-    /// <summary>True when the space, or an additional object space of it, holds the type.</summary>
-    static bool Holds(IObjectSpace space, Type type) => space is EFCoreObjectSpace ef && ef.IsKnownType(type, true);
+    /// <summary>True when the space, or an open additional object space of it, holds the type.</summary>
+    static bool Holds(IObjectSpace space, Type type) => space is EFCoreObjectSpace ef
+        && (ef.IsKnownType(type, false) || ef.AdditionalObjectSpaces.Any(s => !s.IsDisposed && s.IsKnownType(type)));
 
     static bool MayRead(IObjectSpace space, PermissionJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
         space.TypesInfo.FindTypeInfo(read.Type) is { IsPersistent: true, KeyMembers: [var keyMember] } type

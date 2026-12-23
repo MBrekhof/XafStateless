@@ -327,6 +327,8 @@ public partial class NotificationRenderTests
         using var outbox = db.NewObjectSpace();
         // Readable by the database, but blanked by DevExpress in this space (F2): masked as well, for the other reason.
         Assert.Equal($"N=Desk A={M}", WorkflowNotifications.Render(outbox.GetObjectByKey<WorkflowNotification>(note), outer, security));
+        inner.Dispose();   // a closed space holds nothing to show, and breaks nothing
+        Assert.Equal($"N={M} A={M}", WorkflowNotifications.Render(outbox.GetObjectByKey<WorkflowNotification>(note), outer, security));
     }
 
     /// <summary>Blind round 1 and 2: a permission that names a fixed record (what XAF's criteria editor writes). The reader may

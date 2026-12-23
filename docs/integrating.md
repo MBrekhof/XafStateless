@@ -511,7 +511,8 @@ A **calculated member** (a getter without a column, `[NotMapped]`) is not snapsh
 permission check sees, so it is filled when the notice is shown, from the recipient's space (where what they may not read
 is already blanked), as 0.4 did. When DevExpress left a value in that record that the recipient may not read, or
 blanked one they may read, the placeholder is masked. DevExpress never blanks a declared foreign key (`BuyerId` beside `Buyer`),
-so a role with member grants only needs a grant on it too. A denied reference that really is empty cannot be told from a
+so a role with member grants only needs a grant on it too. A mapped member that is not public cannot be granted: on
+such a record only an administrator sees calculated members. A denied reference that really is empty cannot be told from a
 blanked one. That covers the record the calculated member is on; a getter that reads on into another record shows
 what DevExpress loaded there, so keep such a member out of a notification's text. The same holds for a collection (`{Lines.Count}` would count rows the recipient's
 criteria hide), a reference whose default member is calculated or has none, and a record with a composite key. A default
