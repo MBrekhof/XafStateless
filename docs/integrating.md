@@ -267,6 +267,10 @@ PermissionPolicyRole GrantRole(string name, Action<PermissionPolicyRole> grant) 
   - Passing a type unscoped after it was scoped adds its plain rows again: the last call wins.
   - Scope the subject's own read permission with the same criteria. Deciding a task is authorized by reading its
     subject, so a user outside the scope cannot decide its tasks.
+  - That matters most with `SecurityStrategy.AutoAssociationReferencePropertyMode = AllMembers` (the demo sets it; this
+    module's tests run with DevExpress's default, `None`). A record is then also readable where a record the user may read
+    refers to it, so a user who reads every subject reads every subject's `WorkflowInstance` too, through
+    `Workflow`, whatever the scope says. Tasks and notifications outside the scope stay hidden (measured on 26.2.3).
   - Hosts that seed their own participant roles can call the row halves alone: `GrantRoleRows(role, params (Type, string?
     scope)[])` (tasks and notifications to the role, instances) and `GrantRequesterRows(role, ...)` (notifications to the
     requester, or to a user member). `GrantRequesterRows` cannot tell which types a requester-only role served before, so pass every type whose
