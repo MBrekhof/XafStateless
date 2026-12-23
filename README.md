@@ -130,6 +130,7 @@ Open http://localhost:5000. The seeded users all have empty passwords:
 |---|---|---|
 | `designer` | WorkflowDesigners | Workflow > Workflow Definition > purchase-request > **New version**, edit, **Validate**, **Publish**, **Dry run** |
 | `approver` | Approvers | Purchase Request > New > **Start workflow** > **Transition** Submit; Workflow Task > **Decide**; **Start requests**: pick a workflow and several requests, **Start** |
+| `small` | SmallRequests | Purchase Request: reads every request, changes those below 1000; on the others **Start workflow** and **Transition** are hidden |
 | `Admin` | Administrators | all data and the designer actions (holds no Approvers role, so no tasks to decide) |
 
 The seeded `purchase-request` v1 runs Draft → Approval (a task for Approvers; Amount locked) → Amount check → Ordered.

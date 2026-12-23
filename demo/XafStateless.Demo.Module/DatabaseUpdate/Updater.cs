@@ -42,6 +42,15 @@ public class Updater : ModuleUpdater {
             if(r.NavigationPermissions.All(n => n.ItemPath != startRequests)) r.AddNavigationPermission(startRequests, SecurityPermissionState.Allow);
         });
         var designersRole = GrantRole("WorkflowDesigners", WorkflowPermissions.GrantDesigner);
+        // Reads every request, changes the small ones: on the others Start workflow and Transition are hidden (CARD-3681).
+        var smallRole = GrantRole("SmallRequests", r => {
+            if(r.TypePermissions.Any()) return;
+            r.AddTypePermission<PurchaseRequest>(SecurityOperations.Read, SecurityPermissionState.Allow);
+            r.AddObjectPermission<PurchaseRequest>(SecurityOperations.Write, "[Amount] < 1000", SecurityPermissionState.Allow);
+            r.AddTypePermission<WorkflowDefinition>(SecurityOperations.Read, SecurityPermissionState.Allow);
+            r.AddTypePermission<WorkflowInstance>(SecurityOperations.Read, SecurityPermissionState.Allow);
+            r.AddNavigationPermission("Application/NavigationItems/Items/Default/Items/PurchaseRequest_ListView", SecurityPermissionState.Allow);
+        });
 
         ObjectSpace.CommitChanges(); //This line persists created object(s).
 
@@ -68,7 +77,7 @@ public class Updater : ModuleUpdater {
         }
 
         // Workflow demo users, empty passwords like the template's.
-        foreach(var (name, role) in new[] { ("designer", designersRole), ("approver", approversRole) }) {
+        foreach(var (name, role) in new[] { ("designer", designersRole), ("approver", approversRole), ("small", smallRole) }) {
             if(userManager.FindUserByName<ApplicationUser>(ObjectSpace, name) == null) {
                 string EmptyPassword = "";
                 _ = userManager.CreateUser<ApplicationUser>(ObjectSpace, name, EmptyPassword, (user) => {

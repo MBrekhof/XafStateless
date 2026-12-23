@@ -4,7 +4,8 @@
   criteria, for what a mail may show and for the write check of Start, Fire, Available and the Start button. A host's own check
   is still asked. The fixes made after the blind rounds were reviewed afterwards (rounds 4 and 5): that found that of a
   permission text with several criteria only the first was judged, fixed in the commit after `7a0d65e`. Module 530/530, Engine
-  59/59. The Start button on the screen has no browser test, only its rule (`SubjectWorkflowController.MayStart`).
+  59/59. On screen: `WriteCriteriaTests` (demo user `small`) shows Start workflow and Transition hidden where the
+  Write criteria exclude the record; BPG's browser tests press both on the allowed side.
 - **Locked editors (CARD-3654, `37077ae`)** look locked without a read right on the definition. After it only the 74 permission
   and lock tests ran, not the whole suite.
 - **Test databases (CARD-2767, `8d6d295`)** are created one at a time (error 1807 on `model`). Still run the Module suite as one
@@ -12,9 +13,9 @@
 - **AllMembers (CARD-3682, `295df43`):** docs only.
 - **Local package 0.7.0-dx262d** in `C:\Projects\dx262-feed`: the release candidate (dx262c has the fault above; do not
   release it). Not on the private feed.
-  The "New session" (BPGDemo) is asked to rerun its suite, commit that version and give BPG the SHA; BPG then runs its gate.
-  BPGDemo was green on dx262c (76 of 76, BPGDemo `b44f2bc`).
-- **Release (CARD-3655)** waits for BPG's gate and Martin's go.
+  Green on dx262d: BPGDemo `9d2d50f` (78 of 78 workflow tests) and BPG's gate on it (10 of 10 browser tests).
+- **Release (CARD-3655)** waits for Martin's go only; it must cover CARD-3681. Then tell BPG and the BPGDemo session the
+  version and SHA.
 - The test database `XafStatelessE2E3653` is still on LocalDB.
 
 # Previous session — 2026-12-20
