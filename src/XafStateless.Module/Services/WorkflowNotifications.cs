@@ -51,7 +51,7 @@ public static class WorkflowNotifications
         if (space is not EFCoreObjectSpace { IsDisposed: false, DbContext: { } ctx } || (security != null) != (space is ISecuredObjectSpace))
             return AllMasked();
         if (!TryReadSnapshot(ctx, note, out var snapshot)) return AllMasked();
-        var judge = security == null ? null : new ReadJudge((EFCoreObjectSpace)space, security);
+        var judge = security == null ? null : new PermissionJudge((EFCoreObjectSpace)space, security);
 
         var loaded = new Dictionary<(Type, object), object?>();
         var (typeName, key) = note.Instance is { } i ? (i.SubjectType, i.SubjectId) : ("", Guid.Empty);
@@ -72,7 +72,7 @@ public static class WorkflowNotifications
             }
             var (text, reads, _) = Walk(space.TypesInfo, type!, subject, name);   // a 0.4.x row, or a Live placeholder: now
             return judge == null || reads.All(r => judge.MayRead(r.Owner, r.Member)
-                    && (Stored(space.TypesInfo, r.Owner, r.Member) ? !ReadJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
+                    && (Stored(space.TypesInfo, r.Owner, r.Member) ? !PermissionJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
                 ? text : Masked;
         });
     }
@@ -183,7 +183,7 @@ public static class WorkflowNotifications
     /// <summary>True when the space, or an additional object space of it, holds the type.</summary>
     static bool Holds(IObjectSpace space, Type type) => space is EFCoreObjectSpace ef && ef.IsKnownType(type, true);
 
-    static bool MayRead(IObjectSpace space, ReadJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
+    static bool MayRead(IObjectSpace space, PermissionJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
         space.TypesInfo.FindTypeInfo(read.Type) is { IsPersistent: true, KeyMembers: [var keyMember] } type
         && Holds(space, type.Type)
         && ParseKey(keyMember.MemberType, read.Key) is { } key

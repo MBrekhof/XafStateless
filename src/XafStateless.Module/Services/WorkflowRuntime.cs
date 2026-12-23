@@ -232,7 +232,8 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
         var secured = c.Secured?.GetObjectByKey(type.Type, subjectId);
         if (os.GetObjectByKey(type.Type, subjectId) is not IWorkflowSubject subject || (c.Secured != null && secured == null))
             return (null, $"the {type.Name} does not exist or cannot be read");
-        if (write && c.Secured is ISecuredObjectSpace && c.Security?.CanWrite(c.Secured, secured!) != true)
+        if (write && c.Secured is ISecuredObjectSpace
+            && !(c is { Secured: EFCoreObjectSpace space, Security: { } security } && new PermissionJudge(space, security).MayWrite(secured!)))
             return (null, $"changing the workflow of this {type.Name} requires write access to it");
         instance ??= by == By.Subject ? subject.Workflow : null;
         if (instance != null && (instance.SubjectType != type.Type.FullName || instance.SubjectId != subject.ID

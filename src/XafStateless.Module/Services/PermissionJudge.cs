@@ -6,6 +6,7 @@ using DevExpress.EntityFrameworkCore.Security.Infrastructure;
 using DevExpress.ExpressApp;
 using DevExpress.ExpressApp.EFCore;
 using DevExpress.ExpressApp.Security;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -13,15 +14,15 @@ using Microsoft.EntityFrameworkCore.Metadata;
 namespace XafStateless.Module.Services;
 
 /// <summary>
-/// Whether the user of <paramref name="security"/> may read a member of a record, judged by the database (CARD-3673).
-/// <c>security.CanRead</c> judges a permission's criteria in memory, on a record in the user's own space; since DevExpress
-/// 26.1.7 a reference the user may not read is empty there, so criteria that go through it (<c>[Owner.ID] =
-/// CurrentUserId()</c>) get the wrong answer, both ways. Here DevExpress's own criteria run as a count on the record's key,
+/// Whether the user of <paramref name="security"/> may read a member of a record (CARD-3673) or write the record (CARD-3681),
+/// judged by the database. <c>security.CanRead</c> and <c>CanWrite</c> judge a permission's criteria in memory, on a record in
+/// the user's own space; since DevExpress 26.1.7 a reference the user may not read is empty there, so criteria that go through
+/// it (<c>[Owner.ID] = CurrentUserId()</c>) get the wrong answer, both ways. Here DevExpress's own criteria run as a count on the record's key,
 /// with the context's security off for that one query, as its SecuredEFCoreServerExpressionEvaluator does. A count returns
-/// no entity, so nothing unsecured enters the space. Anything that cannot be judged is a no. A record of an additional object space (a second
-/// DbContext, a tenant's shared data) is judged in that space. One per render: it caches.
+/// no entity, so nothing unsecured enters the space. Anything that cannot be judged is a no. A record of an additional object
+/// space (a second DbContext, a tenant's shared data) is judged in that space. One per render or command: it caches.
 /// </summary>
-sealed class ReadJudge(EFCoreObjectSpace space, IRequestSecurityStrategy security)
+sealed class PermissionJudge(EFCoreObjectSpace space, IRequestSecurityStrategy security)
 {
     readonly Dictionary<Type, (EFCoreObjectSpace Space, ISelectDataSecurity Permissions)?> owners = [];
     readonly Dictionary<object, Dictionary<string, bool>> judged = new(ReferenceEqualityComparer.Instance);   // a record's own Equals may read blanked values
@@ -34,10 +35,51 @@ sealed class ReadJudge(EFCoreObjectSpace space, IRequestSecurityStrategy securit
         // DevExpress gives no criteria for a member it does not know (renamed since the snapshot, not public): that is no grant.
         // CanRead says no there, except to an administrator.
         if (member != null && type.FindMember(member) == null) return security.CanRead(owner, record, member);
-        string[] criteria = [.. permissions.GetObjectCriteria(type.Type), .. member == null ? [] : permissions.GetMemberCriteria(type.Type, member)];
-        criteria = [.. criteria.Where(c => !string.IsNullOrEmpty(c)).Distinct()];
-        // No criteria: the answer does not depend on the record (or a host's own processor decides).
-        if (criteria.Length == 0) return security.CanRead(owner, record, member);
+        // A host's own check may deny more than the criteria say: then both must agree.
+        return Judge(owner, type, record, [.. permissions.GetObjectCriteria(type.Type), .. member == null ? [] : permissions.GetMemberCriteria(type.Type, member)]) is { } yes
+            ? yes && (IsDevExpressOwn(permissions) || security.CanRead(owner, record, member)) : security.CanRead(owner, record, member);
+    }
+
+    /// <summary>True when the user may write <paramref name="record"/> as it is saved: unsaved edits in the space do not count, and
+    /// a record not saved yet is a no, unless <paramref name="orNew"/>: then CanWrite decides (for a button; the runtime judges
+    /// again after the save).</summary>
+    public bool MayWrite(object record, bool orNew = false)
+    {
+        var type = space.TypesInfo.FindTypeInfo(record.GetType());
+        if (security is not ISelectDataSecurityProvider) return security.CanWrite(space, record);   // no criteria to ask for
+        if (Owner(type.Type) is not var (owner, permissions)) return false;
+        if (orNew && owner.IsNewObject(record)) return security.CanWrite(owner, record);
+        if (!IsDevExpressOwn(permissions)) return security.CanWrite(owner, record);
+        // The processor does not know administrators or unsecured types: SelectDataSecurity settles those before it asks.
+        var data = (SelectDataSecurity)permissions;
+        if (!SecurityStrategy.IsSecuredType(type)
+            || (data.IsRequestProcessorRegistered(typeof(AdministrativePermissionRequest)) && data.IsGranted(new AdministrativePermissionRequest())))
+            return true;
+        // ISelectDataSecurity gives criteria for Read and Delete only; DevExpress's own processor gives them for every operation.
+        var processor = (PermissionRequestProcessor)data.GetRequestProcessor(typeof(ServerPermissionRequest));
+        return Judge(owner, type, record, processor.GetObjectCriteria(type.Type, SecurityOperations.Write)) ?? security.CanWrite(owner, record);
+    }
+
+    /// <summary>True when DevExpress's own classes decide from the criteria alone. A host can replace each step between CanRead or
+    /// CanWrite and the criteria (the strategy's IsGranted, the permissions object, either processor) and decide more there than
+    /// the criteria say; DevExpress compares exact types for the same reason (SecurityPermissionProcessor).</summary>
+    bool IsDevExpressOwn(ISelectDataSecurity permissions)
+    {
+        return ((Func<IPermissionRequest, bool>)security.IsGranted).Method.DeclaringType == typeof(SecurityStrategy)
+            && permissions.GetType() == typeof(SelectDataSecurity)
+            && Processor(typeof(PermissionRequest)) == typeof(PermissionRequestProcessorWrapper)
+            && Processor(typeof(ServerPermissionRequest)) is { } server
+            && (server == typeof(PermissionRequestProcessor) || server == typeof(PermissionRequestProcessorLogger));
+
+        Type? Processor(Type request) =>
+            permissions is SelectDataSecurity data && data.IsRequestProcessorRegistered(request) ? data.GetRequestProcessor(request).GetType() : null;
+    }
+
+    /// <summary>Null: no criteria, so the answer does not depend on the record (or a host's own processor decides).</summary>
+    bool? Judge(EFCoreObjectSpace owner, DevExpress.ExpressApp.DC.ITypeInfo type, object record, IEnumerable<string> all)
+    {
+        string[] criteria = [.. all.Where(c => !string.IsNullOrWhiteSpace(c)).Distinct()];
+        if (criteria.Length == 0) return null;
         if (!judged.TryGetValue(record, out var answers)) judged[record] = answers = [];
         var key = string.Join('\n', criteria);
         return answers.TryGetValue(key, out var yes) ? yes : answers[key] = Fits(owner, type, record, criteria);
@@ -107,12 +149,15 @@ sealed class ReadJudge(EFCoreObjectSpace space, IRequestSecurityStrategy securit
         {
             if (tag != "EFObject") return base.ExtractUserValue(tag, data);
             ObjectHandleHelper.ParseObjectHandle(space.TypesInfo, data, out var type, out var key);
-            var standIn = Activator.CreateInstance(type)!;
+            var standIn = Activator.CreateInstance(type, nonPublic: true)!;
             space.TypesInfo.FindTypeInfo(type).KeyMember.SetValue(standIn, space.GetObjectKey(type, key));
             return standIn;
         }
     }
 
+    /// <summary>A failure of the database that a later try may not have. Not a value the criteria cannot take (a text that is no
+    /// number, a division by zero): that fails every time, so it is criteria that cannot be judged.</summary>
     internal static bool FromDatabase(Exception? e) =>
-        e != null && (e is DbException or TimeoutException or OperationCanceledException || FromDatabase(e.InnerException));
+        e is not (null or SqlException { Number: 220 or 232 or 241 or 242 or 245 or 248 or 517 or 535 or 3623 or 8114 or 8115 or 8134 })
+        && (e is DbException or TimeoutException or OperationCanceledException || FromDatabase(e.InnerException));
 }

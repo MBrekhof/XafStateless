@@ -90,10 +90,11 @@ public partial class NotificationRenderTests : IClassFixture<TestDb>
     SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security, bool prefetch = false) =>
         LogOn<DemoEFCoreDbContext>(userName, out security, prefetch);
 
-    SecuredEFCoreObjectSpaceProvider<TContext> LogOn<TContext>(string userName, out SecurityStrategyComplex security, bool prefetch = false) where TContext : DbContext
+    SecuredEFCoreObjectSpaceProvider<TContext> LogOn<TContext>(string userName, out SecurityStrategyComplex security, bool prefetch = false,
+        Func<AuthenticationStandard, SecurityStrategyComplex>? create = null) where TContext : DbContext
     {
         var auth = new AuthenticationStandard();
-        security = new SecurityStrategyComplex(typeof(ApplicationUser), typeof(PermissionPolicyRole), auth);
+        security = create?.Invoke(auth) ?? new SecurityStrategyComplex(typeof(ApplicationUser), typeof(PermissionPolicyRole), auth);
         var provider = new SecuredEFCoreObjectSpaceProvider<TContext>(security, XafTypesInfo.Instance, db.ConnectionString,
             (builder, cs) => { builder.UseConnectionString(cs); builder.AddInterceptors(new EFCoreOptimisticLockInterceptor()); })
             { PreFetchReferenceProperties = prefetch };

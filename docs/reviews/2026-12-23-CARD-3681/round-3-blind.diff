@@ -1,0 +1,439 @@
+diff --git a/docs/integrating.md b/docs/integrating.md
+index 7e04957..592e247 100644
+--- a/docs/integrating.md
++++ b/docs/integrating.md
+@@ -298,11 +298,14 @@ PermissionPolicyRole GrantRole(string name, Action<PermissionPolicyRole> grant)
+   the new key is empty: validation then reports the problem. Code that edits definitions outside the definition view gets
+   this from `DefinitionEdit` (`Renamed`, `Delete`).
+ - **Start and Transition need Write on the subject.** Reading a subject is not enough to start its workflow or to fire
+-  one of its manual transitions, even one without a required role: the runtime checks Write on the subject through the
+-  caller's security strategy (`IsGrantedExtensions.CanWrite`) and refuses with "changing the workflow of this
+-  PurchaseRequest requires write access to it". A caller that cannot read the subject at all is refused as well. Deciding a
+-  task is authorized by the task's role instead, or, for a task assigned to a user, by being that user (the caller's
+-  `UserId`; administrators included, no role counts). The timer runs as the system and is not checked.
++  one of its manual transitions, even one without a required role: the runtime checks Write on the subject with the
++  permissions of the caller's security strategy and refuses with "changing the workflow of this PurchaseRequest requires
++  write access to it". Object criteria on Write are judged by the database on the saved record (`IsGrantedExtensions.CanWrite`
++  judges them in memory, where since DevExpress 26.1.7 a reference the user may not read is empty). Criteria without an SQL
++  form refuse, also when only one of the user's roles has them; a role that grants Write without criteria still allows.
++  Write on a single member is enough. A caller that cannot read the subject at all is refused as well. Deciding a task is
++  authorized by the task's role instead, or, for a task assigned to a user, by being that user (the caller's `UserId`;
++  administrators included, no role counts). The timer runs as the system and is not checked.
+ - **Code that calls the runtime itself passes the security strategy.** The module's actions build their
+   `WorkflowCaller` with `WorkflowCommand.Caller(app, objectSpace)`, which does this. A host that constructs a
+   `WorkflowCaller` itself over a secured object space (a Web API endpoint, a job acting for a user) must pass the
+diff --git a/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs b/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs
+index 9e7e0d5..b7bb5ef 100644
+--- a/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs
++++ b/src/XafStateless.Module/Controllers/SubjectWorkflowController.cs
+@@ -1,5 +1,6 @@
+ using DevExpress.ExpressApp;
+ using DevExpress.ExpressApp.Actions;
++using DevExpress.ExpressApp.EFCore;
+ using DevExpress.ExpressApp.Security;
+ using DevExpress.Persistent.Base;
+ using Microsoft.Extensions.DependencyInjection;
+@@ -120,7 +121,10 @@ public sealed class SubjectWorkflowController : ViewController<DetailView>
+         openTask.Active["HasOpenTask"] = OpenTaskId(View.ObjectSpace, subject) != null;
+         start.Active["NotStarted"] = subject.Workflow == null;
+         // The runtime refuses Start without Write on the subject; Transition hides itself (Available is empty then).
+-        start.Active["Write"] = Application.Security is not IRequestSecurityStrategy security || security.CanWrite(View.ObjectSpace, subject);
++        // A new subject is not in the database yet, so its criteria cannot be judged there; the runtime judges after the save.
++        start.Active["Write"] = Application.Security is not IRequestSecurityStrategy security
++            || (View.ObjectSpace is EFCoreObjectSpace space and ISecuredObjectSpace
++                ? new PermissionJudge(space, security).MayWrite(subject, orNew: true) : security.CanWrite(View.ObjectSpace, subject));
+         if (subject.Workflow == null)
+         {
+             var typeName = SubjectType.FullName;
+diff --git a/src/XafStateless.Module/Services/ReadJudge.cs b/src/XafStateless.Module/Services/PermissionJudge.cs
+similarity index 70%
+rename from src/XafStateless.Module/Services/ReadJudge.cs
+rename to src/XafStateless.Module/Services/PermissionJudge.cs
+index e932d00..2378d51 100644
+--- a/src/XafStateless.Module/Services/ReadJudge.cs
++++ b/src/XafStateless.Module/Services/PermissionJudge.cs
+@@ -13,15 +13,15 @@ using Microsoft.EntityFrameworkCore.Metadata;
+ namespace XafStateless.Module.Services;
+ 
+ /// <summary>
+-/// Whether the user of <paramref name="security"/> may read a member of a record, judged by the database (CARD-3673).
+-/// <c>security.CanRead</c> judges a permission's criteria in memory, on a record in the user's own space; since DevExpress
+-/// 26.1.7 a reference the user may not read is empty there, so criteria that go through it (<c>[Owner.ID] =
+-/// CurrentUserId()</c>) get the wrong answer, both ways. Here DevExpress's own criteria run as a count on the record's key,
++/// Whether the user of <paramref name="security"/> may read a member of a record (CARD-3673) or write the record (CARD-3681),
++/// judged by the database. <c>security.CanRead</c> and <c>CanWrite</c> judge a permission's criteria in memory, on a record in
++/// the user's own space; since DevExpress 26.1.7 a reference the user may not read is empty there, so criteria that go through
++/// it (<c>[Owner.ID] = CurrentUserId()</c>) get the wrong answer, both ways. Here DevExpress's own criteria run as a count on the record's key,
+ /// with the context's security off for that one query, as its SecuredEFCoreServerExpressionEvaluator does. A count returns
+-/// no entity, so nothing unsecured enters the space. Anything that cannot be judged is a no. A record of an additional object space (a second
+-/// DbContext, a tenant's shared data) is judged in that space. One per render: it caches.
++/// no entity, so nothing unsecured enters the space. Anything that cannot be judged is a no. A record of an additional object
++/// space (a second DbContext, a tenant's shared data) is judged in that space. One per render or command: it caches.
+ /// </summary>
+-sealed class ReadJudge(EFCoreObjectSpace space, IRequestSecurityStrategy security)
++sealed class PermissionJudge(EFCoreObjectSpace space, IRequestSecurityStrategy security)
+ {
+     readonly Dictionary<Type, (EFCoreObjectSpace Space, ISelectDataSecurity Permissions)?> owners = [];
+     readonly Dictionary<object, Dictionary<string, bool>> judged = new(ReferenceEqualityComparer.Instance);   // a record's own Equals may read blanked values
+@@ -34,10 +34,36 @@ sealed class ReadJudge(EFCoreObjectSpace space, IRequestSecurityStrategy securit
+         // DevExpress gives no criteria for a member it does not know (renamed since the snapshot, not public): that is no grant.
+         // CanRead says no there, except to an administrator.
+         if (member != null && type.FindMember(member) == null) return security.CanRead(owner, record, member);
+-        string[] criteria = [.. permissions.GetObjectCriteria(type.Type), .. member == null ? [] : permissions.GetMemberCriteria(type.Type, member)];
+-        criteria = [.. criteria.Where(c => !string.IsNullOrEmpty(c)).Distinct()];
+-        // No criteria: the answer does not depend on the record (or a host's own processor decides).
+-        if (criteria.Length == 0) return security.CanRead(owner, record, member);
++        return Judge(owner, type, record, [.. permissions.GetObjectCriteria(type.Type), .. member == null ? [] : permissions.GetMemberCriteria(type.Type, member)])
++            ?? security.CanRead(owner, record, member);
++    }
++
++    /// <summary>True when the user may write <paramref name="record"/> as it is saved: unsaved edits in the space do not count, and
++    /// a record not saved yet is a no, unless <paramref name="orNew"/>: then CanWrite decides (for a button; the runtime judges
++    /// again after the save).</summary>
++    public bool MayWrite(object record, bool orNew = false)
++    {
++        var type = space.TypesInfo.FindTypeInfo(record.GetType());
++        if (Owner(type.Type) is not var (owner, permissions)) return false;
++        if (orNew && owner.IsNewObject(record)) return security.CanWrite(owner, record);
++        // ISelectDataSecurity gives criteria for Read and Delete only; DevExpress's own processor gives them for every operation.
++        // A host's own processor, also one derived from it, may decide more than its criteria say: CanWrite asks it.
++        if (permissions is not SelectDataSecurity data || !data.IsRequestProcessorRegistered(typeof(ServerPermissionRequest))
++            || data.GetRequestProcessor(typeof(ServerPermissionRequest)) is not PermissionRequestProcessor processor
++            || (processor.GetType() != typeof(PermissionRequestProcessor) && processor.GetType() != typeof(PermissionRequestProcessorLogger)))
++            return security.CanWrite(owner, record);
++        // The processor does not know administrators or unsecured types: SelectDataSecurity settles those before it asks.
++        if (!SecurityStrategy.IsSecuredType(type)
++            || (data.IsRequestProcessorRegistered(typeof(AdministrativePermissionRequest)) && data.IsGranted(new AdministrativePermissionRequest())))
++            return true;
++        return Judge(owner, type, record, processor.GetObjectCriteria(type.Type, SecurityOperations.Write)) ?? security.CanWrite(owner, record);
++    }
++
++    /// <summary>Null: no criteria, so the answer does not depend on the record (or a host's own processor decides).</summary>
++    bool? Judge(EFCoreObjectSpace owner, DevExpress.ExpressApp.DC.ITypeInfo type, object record, IEnumerable<string> all)
++    {
++        string[] criteria = [.. all.Where(c => !string.IsNullOrEmpty(c)).Distinct()];
++        if (criteria.Length == 0) return null;
+         if (!judged.TryGetValue(record, out var answers)) judged[record] = answers = [];
+         var key = string.Join('\n', criteria);
+         return answers.TryGetValue(key, out var yes) ? yes : answers[key] = Fits(owner, type, record, criteria);
+diff --git a/src/XafStateless.Module/Services/WorkflowNotifications.cs b/src/XafStateless.Module/Services/WorkflowNotifications.cs
+index 0218feb..3b0f636 100644
+--- a/src/XafStateless.Module/Services/WorkflowNotifications.cs
++++ b/src/XafStateless.Module/Services/WorkflowNotifications.cs
+@@ -51,7 +51,7 @@ public static class WorkflowNotifications
+         if (space is not EFCoreObjectSpace { IsDisposed: false, DbContext: { } ctx } || (security != null) != (space is ISecuredObjectSpace))
+             return AllMasked();
+         if (!TryReadSnapshot(ctx, note, out var snapshot)) return AllMasked();
+-        var judge = security == null ? null : new ReadJudge((EFCoreObjectSpace)space, security);
++        var judge = security == null ? null : new PermissionJudge((EFCoreObjectSpace)space, security);
+ 
+         var loaded = new Dictionary<(Type, object), object?>();
+         var (typeName, key) = note.Instance is { } i ? (i.SubjectType, i.SubjectId) : ("", Guid.Empty);
+@@ -72,7 +72,7 @@ public static class WorkflowNotifications
+             }
+             var (text, reads, _) = Walk(space.TypesInfo, type!, subject, name);   // a 0.4.x row, or a Live placeholder: now
+             return judge == null || reads.All(r => judge.MayRead(r.Owner, r.Member)
+-                    && (Stored(space.TypesInfo, r.Owner, r.Member) ? !ReadJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
++                    && (Stored(space.TypesInfo, r.Owner, r.Member) ? !PermissionJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
+                 ? text : Masked;
+         });
+     }
+@@ -183,7 +183,7 @@ public static class WorkflowNotifications
+     /// <summary>True when the space, or an additional object space of it, holds the type.</summary>
+     static bool Holds(IObjectSpace space, Type type) => space is EFCoreObjectSpace ef && ef.IsKnownType(type, true);
+ 
+-    static bool MayRead(IObjectSpace space, ReadJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
++    static bool MayRead(IObjectSpace space, PermissionJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
+         space.TypesInfo.FindTypeInfo(read.Type) is { IsPersistent: true, KeyMembers: [var keyMember] } type
+         && Holds(space, type.Type)
+         && ParseKey(keyMember.MemberType, read.Key) is { } key
+diff --git a/src/XafStateless.Module/Services/WorkflowRuntime.cs b/src/XafStateless.Module/Services/WorkflowRuntime.cs
+index 3dd3932..119bc15 100644
+--- a/src/XafStateless.Module/Services/WorkflowRuntime.cs
++++ b/src/XafStateless.Module/Services/WorkflowRuntime.cs
+@@ -232,7 +232,8 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
+         var secured = c.Secured?.GetObjectByKey(type.Type, subjectId);
+         if (os.GetObjectByKey(type.Type, subjectId) is not IWorkflowSubject subject || (c.Secured != null && secured == null))
+             return (null, $"the {type.Name} does not exist or cannot be read");
+-        if (write && c.Secured is ISecuredObjectSpace && c.Security?.CanWrite(c.Secured, secured!) != true)
++        if (write && c.Secured is ISecuredObjectSpace
++            && !(c is { Secured: EFCoreObjectSpace space, Security: { } security } && new PermissionJudge(space, security).MayWrite(secured!)))
+             return (null, $"changing the workflow of this {type.Name} requires write access to it");
+         instance ??= by == By.Subject ? subject.Workflow : null;
+         if (instance != null && (instance.SubjectType != type.Type.FullName || instance.SubjectId != subject.ID
+diff --git a/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs b/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs
+index 55ae782..77c7694 100644
+--- a/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs
++++ b/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs
+@@ -15,7 +15,7 @@ using XafStateless.Module.Services;
+ namespace XafStateless.Module.Tests;
+ 
+ /// <summary>CARD-3673: member permissions whose criteria go through a reference the reader may not read. DevExpress judges
+-/// those in memory, on a record where that reference is empty; <c>ReadJudge</c> lets the database judge them.</summary>
++/// those in memory, on a record where that reference is empty; <c>PermissionJudge</c> lets the database judge them.</summary>
+ [Xunit.Collection(ReferenceModeCollection.Name)]
+ public partial class NotificationRenderTests
+ {
+@@ -288,7 +288,7 @@ public partial class NotificationRenderTests
+         using var provider = LogOn<TestSubjectsDbContext>(name, out var security);
+         using var secured = (EFCoreObjectSpace)provider.CreateObjectSpace();
+         var subject = secured.GetObjectByKey<OtherSubject>(id);
+-        Assert.Equal((tags, lines, shows), (subject.Tags == null ? "" : subject.TagText, subject.LineCount, new ReadJudge(secured, security).ShowsOnlyReadable(subject)));
++        Assert.Equal((tags, lines, shows), (subject.Tags == null ? "" : subject.TagText, subject.LineCount, new PermissionJudge(secured, security).ShowsOnlyReadable(subject)));
+     }
+ 
+     /// <summary>A record of an additional object space (a second DbContext, a tenant's shared data) is judged in its own space:
+@@ -320,7 +320,7 @@ public partial class NotificationRenderTests
+         using var outer = (EFCoreObjectSpace)outerProvider.CreateObjectSpace();
+         using var inner = innerProvider.CreateObjectSpace();
+         outer.AdditionalObjectSpaces.Add(inner);
+-        var judge = new ReadJudge(outer, security);
++        var judge = new PermissionJudge(outer, security);
+         var subject = outer.GetObjectByKey<OtherSubject>(id);
+         Assert.Equal(reads, judge.MayRead(subject, "Amount"));
+         Assert.True(judge.MayRead(subject, "Name"));
+@@ -373,14 +373,14 @@ public partial class NotificationRenderTests
+         using var secured = (EFCoreObjectSpace)provider.CreateObjectSpace();
+         var subject = secured.GetObjectByKey<OtherSubject>(id);
+         Assert.Equal(shows ? "Lamp (D1)" : "Lamp ()", subject.DeskText);
+-        Assert.Equal(shows, new ReadJudge(secured, security).ShowsOnlyReadable(subject));
++        Assert.Equal(shows, new PermissionJudge(secured, security).ShowsOnlyReadable(subject));
+     }
+ 
+     /// <summary>Review round 2, F3: criteria without a SQL form mask, a failing database does not.</summary>
+     [Fact] public void A_database_failure_is_no_judgement()
+     {
+-        Assert.True(ReadJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("transient", new TimeoutException()))));
+-        Assert.False(ReadJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("no translation"))));
++        Assert.True(PermissionJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("transient", new TimeoutException()))));
++        Assert.False(PermissionJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("no translation"))));
+     }
+ }
+ 
+diff --git a/tests/XafStateless.Module.Tests/NotificationRenderTests.WriteCriteria.cs b/tests/XafStateless.Module.Tests/NotificationRenderTests.WriteCriteria.cs
+new file mode 100644
+index 0000000..bf18d11
+--- /dev/null
++++ b/tests/XafStateless.Module.Tests/NotificationRenderTests.WriteCriteria.cs
+@@ -0,0 +1,221 @@
++using DevExpress.EntityFrameworkCore.Security;
++using DevExpress.ExpressApp;
++using DevExpress.ExpressApp.EFCore;
++using DevExpress.ExpressApp.Security;
++using DevExpress.Persistent.Base;
++using DevExpress.Persistent.BaseImpl.EF.PermissionPolicy;
++using Microsoft.EntityFrameworkCore;
++using XafStateless.Demo.Module.BusinessObjects;
++using XafStateless.Engine;
++using XafStateless.Module.BusinessObjects;
++using XafStateless.Module.Services;
++
++namespace XafStateless.Module.Tests;
++
++/// <summary>CARD-3681: Start and Fire need Write on the subject. Write criteria that go through a reference the user may not
++/// read are judged by the database, as the member criteria are (same helpers, so the same class).</summary>
++public partial class NotificationRenderTests
++{
++    const string NeedsWrite = "changing the workflow of this PurchaseRequest requires write access to it";
++
++    static void Write(PermissionPolicyRole r, string criteria, bool deny = false)
++    {
++        if (deny) r.AddTypePermission<PurchaseRequest>(SecurityOperations.Write, SecurityPermissionState.Allow);
++        r.AddObjectPermission<PurchaseRequest>(SecurityOperations.Write, criteria, deny ? SecurityPermissionState.Deny : SecurityPermissionState.Allow);
++    }
++
++    /// <summary>A published two-step workflow without tasks.</summary>
++    string Flow()
++    {
++        var def = new WorkflowDef($"wc-{Guid.NewGuid():N}", 1, "draft",
++            [new("draft", "Draft", StateKind.Manual), new("done", "Done", StateKind.Final)], [new("draft", "Finish", "done")]);
++        using var os = db.NewObjectSpace();
++        var d = DefinitionMapper.ToDraft(os, def, typeof(PurchaseRequest).FullName!);
++        os.CommitChanges();
++        var r = new DefinitionService(new DefinitionStore()).Publish(os, d, "tester", WorkflowRoleCatalog.Names(os));
++        Assert.True(r.Ok, string.Join("; ", r.Messages));
++        return def.Name;
++    }
++
++    /// <summary>A saved request bought by <paramref name="buyerId"/>, started when <paramref name="flow"/> is given.</summary>
++    Guid Request(Guid? buyerId, string? flow = null)
++    {
++        using var os = db.NewObjectSpace();
++        var pr = os.CreateObject<PurchaseRequest>();
++        (pr.Title, pr.Amount, pr.Buyer) = ("Desk", 12, buyerId is { } b ? os.GetObjectByKey<ApplicationUser>(b) : null);
++        os.CommitChanges();
++        if (flow != null)
++        {
++            var r = rt.Start(db.Caller("starter"), typeof(PurchaseRequest), pr.ID, flow);
++            Assert.True(r.Ok, r.Message);
++        }
++        return pr.ID;
++    }
++
++    /// <summary>Start, Available and Fire for the user agree with <paramref name="may"/>, on requests of <paramref name="buyerId"/>.</summary>
++    void Check(IObjectSpace user, SecurityStrategyComplex security, string flow, Guid? buyerId, bool may)
++    {
++        var c = new WorkflowCaller("user", _ => false, user, db.NewObjectSpace, security);
++        var (fresh, running) = (Request(buyerId), Request(buyerId, flow));
++        Assert.Equal(may ? ["Finish"] : [], rt.Available(c, typeof(PurchaseRequest), running).Select(t => t.Trigger));
++        foreach (var r in new[] { rt.Start(c, typeof(PurchaseRequest), fresh, flow), rt.Fire(c, typeof(PurchaseRequest), running, "Finish") })
++        {
++            Assert.Equal(may, r.Ok);
++            if (!may) Assert.Equal(NeedsWrite, r.Message);
++        }
++    }
++
++    public static TheoryData<string, bool, bool, bool, bool> WriteMatrix()
++    {
++        var data = new TheoryData<string, bool, bool, bool, bool>();
++        bool[] both = [false, true];
++        foreach (var criteria in new[] { Mine, NotMine, NoBuyer })
++            foreach (var deny in both) foreach (var users in both) foreach (var prefetch in both) foreach (var allMembers in both)
++                data.Add(criteria, deny, users, prefetch, allMembers);
++        return data;
++    }
++
++    [Theory, MemberData(nameof(WriteMatrix))]
++    public void Write_criteria_decide_start_and_fire(string criteria, bool deny, bool users, bool prefetch, bool allMembers) => WithAllMembers(allMembers, () =>
++    {
++        var (name, me) = Reader(r =>
++        {
++            Write(r, criteria, deny);
++            if (users) r.AddTypePermission<ApplicationUser>(SecurityOperations.Read, SecurityPermissionState.Allow);
++        });
++        using var provider = LogOn(name, out var security, prefetch);
++        using var user = provider.CreateObjectSpace();
++        var flow = Flow();
++        foreach (var owner in new Guid?[] { me, someoneElse, null })
++        {
++            var holds = criteria switch { Mine => owner == me, NotMine => owner != me, _ => owner == null };
++            Check(user, security, flow, owner, holds != deny);
++        }
++    });
++
++    /// <summary>Roles add up: criteria in both, or one that grants the type.</summary>
++    [Theory, InlineData(Mine, true, true, false), InlineData(null, true, true, true)]
++    public void Two_roles_add_up(string? second, bool own, bool nobodys, bool others)
++    {
++        var (name, me) = Reader(r => Write(r, NoBuyer));
++        AlsoIn(name, r =>
++        {
++            if (second != null) Write(r, second);
++            else r.AddTypePermission<PurchaseRequest>(SecurityOperations.Write, SecurityPermissionState.Allow);
++        });
++        using var provider = LogOn(name, out var security);
++        using var user = provider.CreateObjectSpace();
++        var flow = Flow();
++        Check(user, security, flow, me, own);
++        Check(user, security, flow, null, nobodys);
++        Check(user, security, flow, someoneElse, others);
++    }
++
++    public static TheoryData<string, bool> Grants() => new() { { "admin", true }, { "type", true }, { "read", false }, { "member", true }, { "my member", true }, { "not my member", false }, { "no-sql", false }, { "no-member", false } };
++
++    /// <summary>Grants that do not depend on the record answer as CanWrite does (Write on one member is
++    /// enough, as before; its criteria count). Criteria without an SQL form refuse.</summary>
++    [Theory, MemberData(nameof(Grants))]
++    public void Other_grants(string kind, bool may)
++    {
++        var (name, me) = Reader(r =>
++        {
++            switch (kind)
++            {
++                case "admin": r.IsAdministrative = true; break;
++                case "type": r.AddTypePermission<PurchaseRequest>(SecurityOperations.Write, SecurityPermissionState.Allow); break;
++                case "member": r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Write, "Title", null, SecurityPermissionState.Allow); break;
++                case "my member": r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Write, "Title", Mine, SecurityPermissionState.Allow); break;
++                case "not my member": r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Write, "Title", NotMine, SecurityPermissionState.Allow); break;
++                case "no-sql": Write(r, "[Summary] <> 'x'"); break;   // calculated: true in memory
++                case "no-member": Write(r, "[NoSuchMember] = 1"); break;
++            }
++        });
++        using var provider = LogOn(name, out var security);
++        using var user = (EFCoreObjectSpace)provider.CreateObjectSpace();
++        if (kind is "admin" or "type" or "read" or "member")
++            Assert.Equal(may, security.CanWrite(user, user.GetObjectByKey<PurchaseRequest>(Request(me))));
++        Check(user, security, Flow(), me, may);
++    }
++
++    /// <summary>The saved record is judged: an edit the user has not saved neither opens nor closes the workflow.</summary>
++    [Theory, InlineData("[Amount] < 100", true), InlineData("[Amount] > 100", false)]
++    public void An_unsaved_edit_does_not_count(string criteria, bool may)
++    {
++        var (name, me) = Reader(r => Write(r, criteria));
++        var id = Request(me, Flow());
++        using var provider = LogOn(name, out var security);
++        using var user = provider.CreateObjectSpace();
++        user.GetObjectByKey<PurchaseRequest>(id).Amount = 500;
++        Assert.Equal(may, rt.Fire(new WorkflowCaller("user", _ => false, user, db.NewObjectSpace, security), typeof(PurchaseRequest), id, "Finish").Ok);
++    }
++
++    /// <summary>The Start button on a new, unsaved subject: Write criteria cannot be judged yet and keep it, no Write hides it. The
++    /// runtime's question (without orNew) stays a no.</summary>
++    [Theory]
++    [InlineData(NotMine, false, true), InlineData(NotMine, true, true), InlineData(null, false, false), InlineData(null, true, false)]
++    public void A_new_subject_keeps_start(string? criteria, bool additional, bool start)
++    {
++        var (name, _) = Reader(r =>
++        {
++            foreach (var t in new[] { typeof(PurchaseRequest), typeof(OtherSubject) })
++            {
++                r.AddTypePermission(t, SecurityOperations.Read + ";" + SecurityOperations.Create, SecurityPermissionState.Allow);
++                if (criteria != null) r.AddObjectPermission(t, SecurityOperations.Write, criteria, SecurityPermissionState.Allow);
++            }
++        }, subject: false);
++        using var outerProvider = LogOn(name, out var security);
++        using var innerProvider = new SecuredEFCoreObjectSpaceProvider<TestSubjectsDbContext>(security, XafTypesInfo.Instance, db.ConnectionString, (b, cs) => b.UseConnectionString(cs));
++        using var outer = (EFCoreObjectSpace)outerProvider.CreateObjectSpace();
++        using var inner = innerProvider.CreateObjectSpace();
++        outer.AdditionalObjectSpaces.Add(inner);
++        object subject = additional ? inner.CreateObject<OtherSubject>() : outer.CreateObject<PurchaseRequest>();
++        var judge = new PermissionJudge(outer, security);
++        Assert.Equal(start, judge.MayWrite(subject, orNew: true));
++        Assert.False(judge.MayWrite(subject));
++    }
++
++    /// <summary>A host's processor that denies more than its criteria say is still asked.</summary>
++    [Fact] public void A_hosts_own_processor_decides()
++    {
++        var (name, me) = Reader(r => Write(r, "[Amount] < 100"));
++        using var provider = LogOn(name, out var security);
++        security.CustomizeRequestProcessors += (_, e) =>
++        {
++            e.Processors[typeof(ServerPermissionRequest)] = new DenyingProcessor(PermissionsExtractor.GetPermissionsGroupedByRole(e.Permissions.GetPermissions<IOperationPermission>()));
++        };
++        using var user = provider.CreateObjectSpace();
++        Check(user, security, Flow(), me, false);
++    }
++
++    sealed class DenyingProcessor(IEnumerable<IEnumerable<IOperationPermission>> permissions) : PermissionRequestProcessor(permissions)
++    {
++        protected override bool IsGrantedCore(ServerPermissionRequest request) => request.Operation != SecurityOperations.Write && base.IsGrantedCore(request);
++    }
++
++    /// <summary>A subject in a second DbContext is judged in the space that holds it.</summary>
++    [Theory, InlineData(Mine, true), InlineData(NotMine, false)]
++    public void Write_in_an_additional_object_space(string criteria, bool may)
++    {
++        var (name, me) = Reader(r =>
++        {
++            r.AddTypePermission<OtherSubject>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            r.AddObjectPermission<OtherSubject>(SecurityOperations.Write, criteria, SecurityPermissionState.Allow);
++        });
++        Guid id;
++        using (var ctx = db.NewSubjectsContext())
++        {
++            var s = ctx.CreateProxy<OtherSubject>();
++            (s.Name, s.BuyerId) = ("Desk", me);
++            ctx.OtherSubjects.Add(s);
++            ctx.SaveChanges();
++            id = s.ID;
++        }
++        using var outerProvider = LogOn(name, out var security);
++        using var innerProvider = new SecuredEFCoreObjectSpaceProvider<TestSubjectsDbContext>(security, XafTypesInfo.Instance, db.ConnectionString, (b, cs) => b.UseConnectionString(cs));
++        using var outer = (EFCoreObjectSpace)outerProvider.CreateObjectSpace();
++        using var inner = innerProvider.CreateObjectSpace();
++        outer.AdditionalObjectSpaces.Add(inner);
++        Assert.Equal(may, new PermissionJudge(outer, security).MayWrite(outer.GetObjectByKey<OtherSubject>(id)));
++    }
++}

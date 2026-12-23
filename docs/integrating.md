@@ -298,11 +298,16 @@ PermissionPolicyRole GrantRole(string name, Action<PermissionPolicyRole> grant) 
   the new key is empty: validation then reports the problem. Code that edits definitions outside the definition view gets
   this from `DefinitionEdit` (`Renamed`, `Delete`).
 - **Start and Transition need Write on the subject.** Reading a subject is not enough to start its workflow or to fire
-  one of its manual transitions, even one without a required role: the runtime checks Write on the subject through the
-  caller's security strategy (`IsGrantedExtensions.CanWrite`) and refuses with "changing the workflow of this
-  PurchaseRequest requires write access to it". A caller that cannot read the subject at all is refused as well. Deciding a
-  task is authorized by the task's role instead, or, for a task assigned to a user, by being that user (the caller's
-  `UserId`; administrators included, no role counts). The timer runs as the system and is not checked.
+  one of its manual transitions, even one without a required role: the runtime checks Write on the subject with the
+  permissions of the caller's security strategy and refuses with "changing the workflow of this PurchaseRequest requires
+  write access to it". Object criteria on Write are judged by the database on the saved record (`IsGrantedExtensions.CanWrite`
+  judges them in memory, where since DevExpress 26.1.7 a reference the user may not read is empty). Criteria without an SQL
+  form, or that fail on the record's values (a division by zero), refuse, also when only one of the user's roles has them; a
+  role that grants Write without criteria still allows. A host that replaces DevExpress's own check (the strategy's
+  `IsGranted`, a processor in `CustomizeRequestProcessors`) keeps its own answer, `CanWrite`, with that fault.
+  Write on a single member is enough. A caller that cannot read the subject at all is refused as well. Deciding a task is
+  authorized by the task's role instead, or, for a task assigned to a user, by being that user (the caller's `UserId`;
+  administrators included, no role counts). The timer runs as the system and is not checked.
 - **Code that calls the runtime itself passes the security strategy.** The module's actions build their
   `WorkflowCaller` with `WorkflowCommand.Caller(app, objectSpace)`, which does this. A host that constructs a
   `WorkflowCaller` itself over a secured object space (a Web API endpoint, a job acting for a user) must pass the

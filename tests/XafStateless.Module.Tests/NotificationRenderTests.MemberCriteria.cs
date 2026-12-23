@@ -15,7 +15,7 @@ using XafStateless.Module.Services;
 namespace XafStateless.Module.Tests;
 
 /// <summary>CARD-3673: member permissions whose criteria go through a reference the reader may not read. DevExpress judges
-/// those in memory, on a record where that reference is empty; <c>ReadJudge</c> lets the database judge them.</summary>
+/// those in memory, on a record where that reference is empty; <c>PermissionJudge</c> lets the database judge them.</summary>
 [Xunit.Collection(ReferenceModeCollection.Name)]
 public partial class NotificationRenderTests
 {
@@ -288,7 +288,7 @@ public partial class NotificationRenderTests
         using var provider = LogOn<TestSubjectsDbContext>(name, out var security);
         using var secured = (EFCoreObjectSpace)provider.CreateObjectSpace();
         var subject = secured.GetObjectByKey<OtherSubject>(id);
-        Assert.Equal((tags, lines, shows), (subject.Tags == null ? "" : subject.TagText, subject.LineCount, new ReadJudge(secured, security).ShowsOnlyReadable(subject)));
+        Assert.Equal((tags, lines, shows), (subject.Tags == null ? "" : subject.TagText, subject.LineCount, new PermissionJudge(secured, security).ShowsOnlyReadable(subject)));
     }
 
     /// <summary>A record of an additional object space (a second DbContext, a tenant's shared data) is judged in its own space:
@@ -320,7 +320,7 @@ public partial class NotificationRenderTests
         using var outer = (EFCoreObjectSpace)outerProvider.CreateObjectSpace();
         using var inner = innerProvider.CreateObjectSpace();
         outer.AdditionalObjectSpaces.Add(inner);
-        var judge = new ReadJudge(outer, security);
+        var judge = new PermissionJudge(outer, security);
         var subject = outer.GetObjectByKey<OtherSubject>(id);
         Assert.Equal(reads, judge.MayRead(subject, "Amount"));
         Assert.True(judge.MayRead(subject, "Name"));
@@ -373,14 +373,14 @@ public partial class NotificationRenderTests
         using var secured = (EFCoreObjectSpace)provider.CreateObjectSpace();
         var subject = secured.GetObjectByKey<OtherSubject>(id);
         Assert.Equal(shows ? "Lamp (D1)" : "Lamp ()", subject.DeskText);
-        Assert.Equal(shows, new ReadJudge(secured, security).ShowsOnlyReadable(subject));
+        Assert.Equal(shows, new PermissionJudge(secured, security).ShowsOnlyReadable(subject));
     }
 
     /// <summary>Review round 2, F3: criteria without a SQL form mask, a failing database does not.</summary>
     [Fact] public void A_database_failure_is_no_judgement()
     {
-        Assert.True(ReadJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("transient", new TimeoutException()))));
-        Assert.False(ReadJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("no translation"))));
+        Assert.True(PermissionJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("transient", new TimeoutException()))));
+        Assert.False(PermissionJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("no translation"))));
     }
 }
 

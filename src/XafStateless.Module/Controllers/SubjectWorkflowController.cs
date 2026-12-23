@@ -1,5 +1,6 @@
 using DevExpress.ExpressApp;
 using DevExpress.ExpressApp.Actions;
+using DevExpress.ExpressApp.EFCore;
 using DevExpress.ExpressApp.Security;
 using DevExpress.Persistent.Base;
 using Microsoft.Extensions.DependencyInjection;
@@ -120,7 +121,7 @@ public sealed class SubjectWorkflowController : ViewController<DetailView>
         openTask.Active["HasOpenTask"] = OpenTaskId(View.ObjectSpace, subject) != null;
         start.Active["NotStarted"] = subject.Workflow == null;
         // The runtime refuses Start without Write on the subject; Transition hides itself (Available is empty then).
-        start.Active["Write"] = Application.Security is not IRequestSecurityStrategy security || security.CanWrite(View.ObjectSpace, subject);
+        start.Active["Write"] = MayStart(View.ObjectSpace, Application.Security, subject);
         if (subject.Workflow == null)
         {
             var typeName = SubjectType.FullName;
@@ -134,4 +135,11 @@ public sealed class SubjectWorkflowController : ViewController<DetailView>
                 transition.Items.Add(new ChoiceActionItem(trigger, trigger));
         transition.Active["HasItems"] = transition.Items.Count > 0;
     }
+
+    /// <summary>The runtime's Write check, for the button. A new subject is not in the database yet, so its criteria cannot be
+    /// judged there; the runtime judges after the save the click makes.</summary>
+    internal static bool MayStart(IObjectSpace os, ISecurityStrategyBase? strategy, object subject) =>
+        strategy is not IRequestSecurityStrategy security
+        || (os is EFCoreObjectSpace space and ISecuredObjectSpace
+            ? new PermissionJudge(space, security).MayWrite(subject, orNew: true) : security.CanWrite(os, subject));
 }
