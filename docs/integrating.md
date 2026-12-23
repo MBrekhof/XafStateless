@@ -16,13 +16,13 @@ The host needs:
 | The Blazor server project | `XafStateless.Blazor` (brings the Module in) |
 
 The packages are on the private GitHub Packages feed `https://nuget.pkg.github.com/MBrekhof/index.json` (add it to the
-host's `nuget.config` with a token that can read packages). Versions after 0.6.0 accept DevExpress
+host's `nuget.config` with a token that can read packages). Versions from 0.7.0 on accept DevExpress
 26.2.3 and any later 26.2 patch, nothing else; a host on 26.1 stays on 0.6.0 (26.1.6 and later 26.1 patches). DevExpress
 26.2 itself asks for EF Core 10.0.16 and Roslyn 5.6.0, and EF Core's SQL Server provider for Microsoft.Data.SqlClient
 6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
 
 **Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
-package (or moving to a new version; the one after 0.6.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table) run the
+package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table) run the
 host once with its database update switch (XAF's
 `--updateDatabase` switch); outside a debugger a schema mismatch otherwise stops the app at startup.
 
