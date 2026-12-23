@@ -14,6 +14,10 @@ public sealed class TestDb : IDisposable
 {
     const string Server = @"Data Source=(localdb)\mssqllocaldb;Integrated Security=SSPI;MultipleActiveResultSets=True";
 
+    /// <summary>CREATE DATABASE needs an exclusive lock on SQL Server's model database: classes that start together, or another
+    /// test run on this LocalDB, make each other wait until one fails with error 1807 or a timeout (CARD-2767).</summary>
+    static readonly object Creating = new();
+
     public string DatabaseName { get; } = $"XafStateless_Test_{Guid.NewGuid():N}";
     public string ConnectionString { get; }
     readonly EFCoreObjectSpaceProvider<DemoEFCoreDbContext> provider;
@@ -32,7 +36,11 @@ public sealed class TestDb : IDisposable
             builder.AddInterceptors(new EFCoreOptimisticLockInterceptor());
         });
         using var ctx = NewSubjectsContext();   // the demo schema plus the test-only subject tables
-        ctx.Database.EnsureCreated();
+        ctx.Database.SetCommandTimeout(180);
+        lock (Creating)
+            for (var attempt = 1; ; attempt++)
+                try { ctx.Database.EnsureCreated(); break; }
+                catch (Exception e) when (attempt < 10 && e.GetBaseException() is SqlException { Number: 1807 }) { Thread.Sleep(1000); }
     }
 
     public IObjectSpace NewObjectSpace() => provider.CreateObjectSpace();
