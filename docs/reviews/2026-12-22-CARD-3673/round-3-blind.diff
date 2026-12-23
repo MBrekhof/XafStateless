@@ -1,0 +1,700 @@
+diff --git a/docs/integrating.md b/docs/integrating.md
+index 24ee76b..8c67bff 100644
+--- a/docs/integrating.md
++++ b/docs/integrating.md
+@@ -488,7 +488,10 @@ are read, and the subject is loaded in `space`. Each placeholder shows its value
+ as a rejection reason cleared on resubmit, does not rewrite the notice), and the permission checks run now, for that
+ recipient, on the records the placeholder read then (loaded again by key through a secured query):
+ - a member they may not read (member deny, or a reference to a type they may not read): `*******`
+-  (`WorkflowNotifications.Masked`);
++  (`WorkflowNotifications.Masked`). A permission's criteria are judged by the database (CARD-3673), not by `CanRead`:
++  since DevExpress 26.1.7 that answers wrongly for criteria through a reference the recipient may not read
++  (`[Owner.ID] = CurrentUserId()` without a read right on users). Criteria that have no SQL form (over a `[NotMapped]`
++  member, for example) mask that member;
+ - a reference to a record their criteria hide, or one deleted since: `*******`, with or without
+   `PreFetchReferenceProperties()`;
+ - the whole subject unreadable, or not found: every placeholder `*******`;
+@@ -497,14 +500,18 @@ recipient, on the records the placeholder read then (loaded again by key through
+ 
+ A **calculated member** (a getter without a column, `[NotMapped]`) is not snapshotted: its getter reads members no
+ permission check sees, so it is filled when the notice is shown, from the recipient's space (where what they may not read
+-is already blanked), as 0.4 did. The same holds for a collection (`{Lines.Count}` would count rows the recipient's
++is already blanked), as 0.4 did. When DevExpress left a value in that record that the recipient may not read, or
++blanked one they may read, the placeholder is masked. DevExpress never blanks a declared foreign key (`BuyerId` beside `Buyer`),
++so a role with member grants only needs a grant on it too. A denied reference that really is empty cannot be told from a
++blanked one. That covers the record the calculated member is on; a getter that reads on into another record shows
++what DevExpress loaded there, so keep such a member out of a notification's text. The same holds for a collection (`{Lines.Count}` would count rows the recipient's
+ criteria hide), a reference whose default member is calculated or has none, and a record with a composite key. A default
+ member that is itself a reference is followed. `space` must be the recipient's EF Core object space, and `security` its
+ strategy (not a non-persistent or composite space, not a non-secured space with a strategy): anything else masks every
+ placeholder, as does a notification deleted since it was loaded.
+ 
+-Checks judge the records the notice named, as they are now, not what the subject refers to since: a reference reassigned
+-to a record the recipient may not read still shows the old one if they may read that. A
++Checks judge the records the notice named, as they are now. The subject's reference itself must be readable now as well: once
++it is reassigned to a record the recipient may not read, the notice masks the old one too. A
+ role notification is rendered once per user of the role, never once per row: a text rendered for one user may hold what
+ another may not read. `security: null` fills everything in a non-secured space (for a log, never for mail) and masks
+ everything in a secured one. A row written by 0.4.x (no snapshot) is filled from the subject as it is at render time; a
+diff --git a/docs/plans/2026-12-22-card-3673-mail-member-criteria.md b/docs/plans/2026-12-22-card-3673-mail-member-criteria.md
+new file mode 100644
+index 0000000..2e1b64d
+--- /dev/null
++++ b/docs/plans/2026-12-22-card-3673-mail-member-criteria.md
+@@ -0,0 +1,100 @@
++# CARD-3673: a workflow mail shows a value its reader is denied (DevExpress 26.2)
++
++## Changes after the review (these override the rest)
++
++Round 1 (`docs/reviews/2026-12-22-CARD-3673/`): 3 blocking, 3 should-fix; one of the blocking ones (B1) did not hold when run.
++
++- **1.2, unknown member:** a member the type no longer has masks. DevExpress returns no criteria for it.
++- **1.5, criteria the database cannot judge** (over an unmapped member, a function without a translation): mask that read,
++  never throw. Database errors go through. The switch is read with `GetService(typeof(...))`, since EF's own
++  `GetService<T>` throws when it is missing.
++- **B1, roles that add up:** with `AutoAssociationReferencePropertyMode` on, two roles can together show a member neither
++  shows alone. DevExpress does the same in the application (the record loads with the value, `CanRead` says yes), so the
++  notice follows it. No extra rule; a test compares the two.
++- **A reference reassigned to a hidden record** now masks what the notice named before, with and without prefetch.
++  DevExpress's criteria for a reference member include those on the record it refers to now. Before, it showed (26.2) or
++  depended on prefetch (26.1).
++- **2, calculated members:** the question is whether DevExpress blanked a denied member, not whether its value looks blank. A
++  scalar is blanked when it is in the record's `ISecuredObject.SecuredKeyValuePairs`; a reference when it is null. Keys and
++  lists are left out.
++- **Where:** a class of its own, `Services/ReadJudge.cs`, not inside `WorkflowNotifications`.
++- **Tests:** the matrix also runs with the reference mode AllMembers (the demo's setting).
++
++## Problem
++
++`WorkflowNotifications.Render` asks `security.CanRead(space, record, member)` before it shows a snapshotted value. On
++DevExpress 26.2.3 that answer is wrong when the permission's criteria go through a reference the user may not read:
++DevExpress judges the criteria in memory, on a record whose unreadable reference is empty.
++
++Measured 2026-12-22 in this repo's tests (DevExpress 26.2.3, 96 combinations: 4 criteria, member Allow or Deny, read on
++users or not, prefetch or not, buyer is me / another / nobody):
++
++- **Leak:** member Deny `[Buyer.ID] = CurrentUserId()`, no read on ApplicationUser: the buyer sees Amount and
++  Workflow.StateKey. Also member Allow `Not([Buyer.ID] = CurrentUserId())` and member Allow `[Buyer] Is Null`.
++- **Reverse:** the opposite three mask a value the user may read.
++- **Criteria over a list** (`[Buyer.Roles][...].Count() = 0`): the same leak and the same reverse. With `Buyer` empty it is
++  wrong even when users are readable: SQL counts 0, memory gets no answer.
++- **A calculated member leaks too** (not on the card): `{Summary}` = `Title (Amount)` is filled from the loaded record.
++  Without prefetch, DevExpress leaves the denied Amount in that record (`Desk (12.00)`); with prefetch it blanks it for the
++  owner criteria, but not for the list criteria.
++- **The database is right in all 96:** the criteria DevExpress itself builds
++  (`ISelectDataSecurity.GetMemberCriteria(type, member)`), run as a count on the record's key with the context's security
++  switched off, gave the expected answer every time.
++
++## Fix
++
++All in `src/XafStateless.Module/Services/WorkflowNotifications.cs`; the public API stays as it is.
++
++### 1. `Granted`: the database judges
++
++```csharp
++static bool Granted(EFCoreObjectSpace space, IRequestSecurityStrategy security, object record, string? member)
++```
++
++1. `type` = the record's runtime type (`FindTypeInfo(record.GetType())`, which unwraps proxies).
++2. `security` must be an `ISelectDataSecurityProvider` (DevExpress's `SecurityStrategy` is one); otherwise false (mask).
++3. `criteria` = `CreateSelectDataSecurity(space)`: `GetObjectCriteria(type)`, plus `GetMemberCriteria(type, member)` when
++   there is a member. These are the strings DevExpress's own query rewriter uses, already merged over the user's roles.
++4. No criteria (an administrator, an unsecured type, an unconditional grant, or a host's own request processor that gives
++   none): `security.CanRead(space, record, member)`, as today. Nothing depends on the record then.
++5. Otherwise: `space.GetObjectsCount(type, key AND criteria) == 1` with `ISecurityEnabledOption.EnableSecurity = false`
++   on the context, restored in `finally`. The key uses every key member. This is what DevExpress's
++   `SecuredEFCoreServerExpressionEvaluator.EvaluateCore` does to judge criteria on the server; the space still resolves
++   `CurrentUserId()` (`SecuredEFCoreObjectSpace.UpdateCriteria`). No such option on the context (not a secured EF Core
++   context): false (mask).
++
++A count returns no entity, so nothing unsecured enters the user's space.
++
++`MayRead` keeps its secured `Load` by key and calls `Granted` instead of `CanRead`. So does the live path (a 0.4.x row or a
++`Live` placeholder).
++
++### 2. A calculated member on a record with a leaked value
++
++The live path fills a calculated member, a collection count or a record without a default member from the user's space,
++trusting that space to have blanked what is denied. Where a read is not a stored member, `Render` also checks the record's
++own stored members: one that has member criteria, holds a non-default value in the space, and is not `Granted`, masks the
++placeholder. A member the space did blank changes nothing (`S=Desk (0)` stays, as `A_calculated_member_is_filled_at_render_time`
++pins).
++
++Limit, to be documented: this covers the record the calculated member sits on. A getter that walks on to another record
++reads what DevExpress loaded there, unchecked.
++
++### 3. Not in this card
++
++- `CanWrite` has the same fault in the runtime's Write check (start and fire). Own card, minted with a repro.
++- The DevExpress faults themselves, accepted by Martin for the 26.2 upgrade (CARD-3676, CARD-3675, bpg board).
++
++## Tests (`NotificationRenderTests.MemberCriteria.cs`, a partial of `NotificationRenderTests`)
++
++1. The matrix as a theory: criteria (the three owner forms and the list form) x Allow/Deny x users readable x prefetch, each
++   for buyer me / another / nobody; `{Amount}` (plain), `{Workflow}` and `{Workflow.StateKey}` (reference, path) expected
++   from the criteria itself; `{Summary}` never shows a denied Amount.
++2. Member criteria on the referenced record: Deny on `WorkflowInstance.StateKey` through its unreadable `Definition`.
++3. Two roles: one denies by criteria, the other grants the member unconditionally: shown.
++4. The space is secured again after a render (a hidden record stays hidden), also when the count throws.
++5. A 0.4.x row (no snapshot) with the leak criteria: masked.
++6. Everything in the existing suite unchanged.
++
++Then: pack `0.7.0-dx262b` locally, tell the BPGDemo and BPG sessions. Nothing goes to the private feed.
++
++Docs: `docs/integrating.md`, the "Render the text per recipient" part.
+diff --git a/src/XafStateless.Module/Services/ReadJudge.cs b/src/XafStateless.Module/Services/ReadJudge.cs
+new file mode 100644
+index 0000000..3421e79
+--- /dev/null
++++ b/src/XafStateless.Module/Services/ReadJudge.cs
+@@ -0,0 +1,94 @@
++using System.Collections;
++using System.Data.Common;
++using DevExpress.Data.Filtering;
++using DevExpress.EntityFrameworkCore.Security.Infrastructure;
++using DevExpress.ExpressApp;
++using DevExpress.ExpressApp.EFCore;
++using DevExpress.ExpressApp.Security;
++using Microsoft.EntityFrameworkCore;
++using Microsoft.EntityFrameworkCore.Infrastructure;
++using Microsoft.EntityFrameworkCore.Metadata;
++
++namespace XafStateless.Module.Services;
++
++/// <summary>
++/// Whether the user of <paramref name="security"/> may read a member of a record, judged by the database (CARD-3673).
++/// <c>security.CanRead</c> judges a permission's criteria in memory, on a record in the user's own space; since DevExpress
++/// 26.1.7 a reference the user may not read is empty there, so criteria that go through it (<c>[Owner.ID] =
++/// CurrentUserId()</c>) get the wrong answer, both ways. Here DevExpress's own criteria run as a count on the record's key,
++/// with the context's security off for that one query, as its SecuredEFCoreServerExpressionEvaluator does. A count returns
++/// no entity, so nothing unsecured enters the space. Anything that cannot be judged is a no. A record of an additional object space (a second
++/// DbContext, a tenant's shared data) is judged in that space. One per render: it caches.
++/// </summary>
++sealed class ReadJudge(EFCoreObjectSpace space, IRequestSecurityStrategy security)
++{
++    readonly Dictionary<Type, (EFCoreObjectSpace Space, ISelectDataSecurity Permissions)?> owners = [];
++    readonly Dictionary<(object Record, string Criteria), bool> judged = [];
++
++    /// <summary>True when the user may read <paramref name="member"/> of <paramref name="record"/> (null: the record).</summary>
++    public bool MayRead(object record, string? member)
++    {
++        var type = space.TypesInfo.FindTypeInfo(record.GetType());   // unwraps an EF proxy
++        // DevExpress gives no criteria for a member it does not know (renamed since the snapshot): that is not a grant.
++        if (Owner(type.Type) is not var (owner, permissions) || (member != null && type.FindMember(member) == null)) return false;
++        string[] criteria = [.. permissions.GetObjectCriteria(type.Type), .. member == null ? [] : permissions.GetMemberCriteria(type.Type, member)];
++        criteria = [.. criteria.Where(c => !string.IsNullOrEmpty(c)).Distinct()];
++        // No criteria: the answer does not depend on the record (or a host's own processor decides).
++        if (criteria.Length == 0) return security.CanRead(owner, record, member);
++        var key = (record, string.Join('\n', criteria));
++        return judged.TryGetValue(key, out var yes) ? yes : judged[key] = Fits(owner, type, record, criteria);
++    }
++
++    /// <summary>True when DevExpress blanked this member of <paramref name="record"/> in the space (a reference: once read).
++    /// The value found there is then not the real one.</summary>
++    public static bool Blanked(object record, string? member) =>
++        member != null && record is ISecuredObject secured && secured.SecuredKeyValuePairs.ContainsKey(member);
++
++    /// <summary>True when the space shows of <paramref name="record"/> exactly what the user may read, so that text made by its
++    /// own code (a calculated member) gives nothing away and shows no blank for a value they may see. DevExpress judges what
++    /// to blank in memory as well, and never blanks a foreign key, an alternate key or a complex property. A blanked column
++    /// is in SecuredKeyValuePairs (its value says nothing: a denied 0 looks blank); a denied reference must be null, a denied
++    /// collection empty. Every member of EF's model counts, also those XAF calls a list or a key; not the primary key. Only
++    /// this record: code that walks on to another one is not covered.</summary>
++    public bool ShowsOnlyReadable(object record)
++    {
++        if (Owner(space.TypesInfo.FindTypeInfo(record.GetType()).Type)?.Space.DbContext.Model.FindRuntimeEntityType(record.GetType()) is not { } entity) return false;
++        return entity.GetProperties().Where(p => !p.IsShadowProperty() && !p.IsPrimaryKey()).All(p => MayRead(record, p.Name) != Blanked(record, p.Name))
++            && entity.GetComplexProperties().All(p => MayRead(record, p.Name))
++            && entity.GetNavigations().Concat<INavigationBase>(entity.GetSkipNavigations()).Where(n => !n.IsShadowProperty())
++                .All(n => MayRead(record, n.Name) || IsEmpty(n.PropertyInfo is { } p ? p.GetValue(record) : n.FieldInfo?.GetValue(record), n.IsCollection));
++
++        static bool IsEmpty(object? value, bool collection) => value == null || (collection && !((IEnumerable)value).Cast<object>().Any());
++    }
++
++    /// <summary>The object space that holds <paramref name="type"/> itself and the user's permissions there; null: not a secured
++    /// EF Core space, or a strategy without permissions to ask.</summary>
++    (EFCoreObjectSpace Space, ISelectDataSecurity Permissions)? Owner(Type type)
++    {
++        if (owners.TryGetValue(type, out var owner)) return owner;
++        var holder = space.IsKnownType(type, false) ? space : space.AdditionalObjectSpaces.FirstOrDefault(s => s.IsKnownType(type));
++        return owners[type] = holder is EFCoreObjectSpace ef and ISecuredObjectSpace && security is ISelectDataSecurityProvider provider
++            ? (ef, provider.CreateSelectDataSecurity(ef)) : null;
++    }
++
++    static bool Fits(EFCoreObjectSpace space, DevExpress.ExpressApp.DC.ITypeInfo type, object record, string[] criteria)
++    {
++        // Not DbContext.GetService<T>(): that throws when the context is not a secured one.
++        if (((IInfrastructure<IServiceProvider>)space.DbContext).Instance.GetService(typeof(ISecurityEnabledOption)) is not ISecurityEnabledOption option)
++            return false;
++        if (type.KeyMembers.Count == 0) return false;   // without a key the count would judge any record
++        var filter = CriteriaOperator.And([.. type.KeyMembers.Select(k => new BinaryOperator(k.Name, k.GetValue(record))),
++            .. criteria.Select(c => CriteriaOperator.Parse(c))]);
++        var enabled = option.EnableSecurity;
++        option.EnableSecurity = false;
++        try { return space.GetObjectsCount(type.Type, filter) > 0; }
++        // Criteria with no SQL form (an unmapped member, a function without a translation; the error type varies). DevExpress
++        // judges those in memory, which is what cannot be trusted here. A database failure (EF wraps a transient one) goes
++        // through, so that the caller tries again. An exhausted connection pool cannot be told apart: it masks.
++        catch (Exception e) when (!FromDatabase(e)) { return false; }
++        finally { option.EnableSecurity = enabled; }
++    }
++
++    internal static bool FromDatabase(Exception? e) =>
++        e != null && (e is DbException or TimeoutException or OperationCanceledException || FromDatabase(e.InnerException));
++}
+diff --git a/src/XafStateless.Module/Services/WorkflowNotifications.cs b/src/XafStateless.Module/Services/WorkflowNotifications.cs
+index 9862780..ec8080d 100644
+--- a/src/XafStateless.Module/Services/WorkflowNotifications.cs
++++ b/src/XafStateless.Module/Services/WorkflowNotifications.cs
+@@ -51,6 +51,7 @@ public static class WorkflowNotifications
+         if (space is not EFCoreObjectSpace { IsDisposed: false, DbContext: { } ctx } || (security != null) != (space is ISecuredObjectSpace))
+             return AllMasked();
+         if (!TryReadSnapshot(ctx, note, out var snapshot)) return AllMasked();
++        var judge = security == null ? null : new ReadJudge((EFCoreObjectSpace)space, security);
+ 
+         var loaded = new Dictionary<(Type, object), object?>();
+         var (typeName, key) = note.Instance is { } i ? (i.SubjectType, i.SubjectId) : ("", Guid.Empty);
+@@ -67,10 +68,12 @@ public static class WorkflowNotifications
+             if (snapshot != null)
+             {
+                 if (!snapshot.TryGetValue(name, out var e)) return Masked;
+-                if (!e.Live) return security == null || e.Reads.All(r => MayRead(space, security, r, loaded)) ? e.Text : Masked;
++                if (!e.Live) return judge == null || e.Reads.All(r => MayRead(space, judge, r, loaded)) ? e.Text : Masked;
+             }
+             var (text, reads, _) = Walk(space.TypesInfo, type!, subject, name);   // a 0.4.x row, or a Live placeholder: now
+-            return security == null || reads.All(r => security.CanRead(space, r.Owner, r.Member)) ? text : Masked;
++            return judge == null || reads.All(r => judge.MayRead(r.Owner, r.Member)
++                    && (Stored(space.TypesInfo, r.Owner, r.Member) ? !ReadJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
++                ? text : Masked;
+         });
+     }
+ 
+@@ -173,12 +176,16 @@ public static class WorkflowNotifications
+         return snapshot != null && snapshot.Values.All(e => e is { Text: not null, Reads: not null } && e.Reads.All(r => r is { Type: not null, Key: not null }));
+     }
+ 
+-    static bool MayRead(IObjectSpace space, IRequestSecurityStrategy security, Read read, Dictionary<(Type, object), object?> loaded) =>
++    /// <summary>False when the text came from code (a calculated member, a record's ToString), which reads members no check names.</summary>
++    static bool Stored(ITypesInfo types, object owner, string? member) =>
++        member != null && types.FindTypeInfo(owner.GetType()).FindMember(member) is { IsPersistent: true };
++
++    static bool MayRead(IObjectSpace space, ReadJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
+         space.TypesInfo.FindTypeInfo(read.Type) is { IsPersistent: true, KeyMembers: [var keyMember] } type
+         && space.IsKnownType(type.Type)
+         && ParseKey(keyMember.MemberType, read.Key) is { } key
+         && Load(space, type, key, loaded) is { } record
+-        && security.CanRead(space, record, read.Member);
++        && judge.MayRead(record, read.Member);
+ 
+     /// <summary>The record by key through a query, never GetObjectByKey: that returns an entity the space already tracks (one
+     /// prefetched through another row) without asking the database, so a record the user's criteria hide would pass.</summary>
+diff --git a/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs b/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs
+new file mode 100644
+index 0000000..0782fb3
+--- /dev/null
++++ b/tests/XafStateless.Module.Tests/NotificationRenderTests.MemberCriteria.cs
+@@ -0,0 +1,324 @@
++using DevExpress.Data.Filtering;
++using DevExpress.EntityFrameworkCore.Security;
++using DevExpress.ExpressApp;
++using DevExpress.ExpressApp.EFCore;
++using DevExpress.ExpressApp.Security;
++using DevExpress.Persistent.Base;
++using DevExpress.Persistent.BaseImpl.EF.PermissionPolicy;
++using Microsoft.Data.SqlClient;
++using Microsoft.EntityFrameworkCore;
++using XafStateless.Demo.Module.BusinessObjects;
++using XafStateless.Engine;
++using XafStateless.Module.BusinessObjects;
++using XafStateless.Module.Services;
++
++namespace XafStateless.Module.Tests;
++
++/// <summary>CARD-3673: member permissions whose criteria go through a reference the reader may not read. DevExpress judges
++/// those in memory, on a record where that reference is empty; <c>ReadJudge</c> lets the database judge them.</summary>
++[Xunit.Collection(ReferenceModeCollection.Name)]
++public partial class NotificationRenderTests
++{
++    const string Mine = "[Buyer.ID] = CurrentUserId()";
++    const string NotMine = "Not([Buyer.ID] = CurrentUserId())";
++    const string NoBuyer = "[Buyer] Is Null";
++    const string NoSuchRole = "[Buyer.Roles][[Name] = 'no-such'].Count() = 0";   // holds for everyone, and without a buyer
++
++    /// <summary>A new role with its user, both named as the result; reads WorkflowInstance, plus <paramref name="grant"/>.</summary>
++    (string Name, Guid Id) Reader(Action<PermissionPolicyRole> grant, bool subject = true)
++    {
++        var name = $"mc-{Guid.NewGuid():N}";
++        using (var os = db.NewObjectSpace())
++            Role(os, name, r =>
++            {
++                r.AddTypePermission<WorkflowInstance>(SecurityOperations.Read, SecurityPermissionState.Allow);
++                grant(r);
++            }, subject: subject);
++        using var check = db.NewObjectSpace();
++        return (name, check.FirstOrDefault<ApplicationUser>(u => u.UserName == name)!.ID);
++    }
++
++    /// <summary>The user <paramref name="name"/> gets one more role.</summary>
++    void AlsoIn(string name, Action<PermissionPolicyRole> grant)
++    {
++        using var os = db.NewObjectSpace();
++        var role = os.CreateObject<PermissionPolicyRole>();
++        role.Name = $"{name}-2";
++        grant(role);
++        os.FirstOrDefault<ApplicationUser>(u => u.UserName == name)!.Roles.Add(role);
++        os.CommitChanges();
++    }
++
++    /// <summary>Runs <paramref name="test"/> with the demo's reference mode. The setting is static and changes what every role
++    /// may read, so this class runs alone (<see cref="ReferenceModeCollection"/>).</summary>
++    static void WithAllMembers(bool on, Action test)
++    {
++        var was = SecurityStrategy.AutoAssociationReferencePropertyMode;
++        if (on) SecurityStrategy.AutoAssociationReferencePropertyMode = ReferenceWithoutAssociationPermissionsMode.AllMembers;
++        try { test(); }
++        finally { SecurityStrategy.AutoAssociationReferencePropertyMode = was; }
++    }
++
++    public static TheoryData<string, bool, bool, bool, bool> Matrix()
++    {
++        var data = new TheoryData<string, bool, bool, bool, bool>();
++        bool[] both = [false, true];
++        foreach (var criteria in new[] { Mine, NotMine, NoBuyer, NoSuchRole })
++            foreach (var deny in both) foreach (var users in both) foreach (var prefetch in both) foreach (var allMembers in both)
++                data.Add(criteria, deny, users, prefetch, allMembers);
++        return data;
++    }
++
++    /// <summary>The leak and its reverse, for a plain member, a reference and a path over it: shown exactly when the criteria
++    /// say so, for a request bought by the reader, by someone else and by nobody. A calculated member never shows a denied
++    /// amount.</summary>
++    [Theory, MemberData(nameof(Matrix))]
++    public void Member_criteria_are_judged_on_the_real_record(string criteria, bool deny, bool users, bool prefetch, bool allMembers) => WithAllMembers(allMembers, () =>
++    {
++        var (name, me) = Reader(r =>
++        {
++            if (users)
++            {
++                r.AddTypePermission<ApplicationUser>(SecurityOperations.Read, SecurityPermissionState.Allow);
++                r.AddTypePermission<PermissionPolicyRole>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            }
++            if (deny) r.AddTypePermission<PurchaseRequest>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            else r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Title;Buyer;Summary", null, SecurityPermissionState.Allow);
++            r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount;Workflow", criteria, deny ? SecurityPermissionState.Deny : SecurityPermissionState.Allow);
++        }, subject: false);
++        const string template = "A={Amount} W={Workflow.StateKey} R={Workflow} S={Summary}";
++        foreach (var (who, note) in new[] { ("me", Notified(template, buyerId: me)), ("other", Notified(template)), ("nobody", Notified(template, noBuyer: true)) })
++        {
++            var holds = criteria switch { Mine => who == "me", NotMine => who != "me", NoBuyer => who == "nobody", _ => true };
++            var text = RenderFor(note, name, prefetch);
++            var full = Unsecured(note);
++            Assert.Contains("A=12.00 W=draft R=", full);
++            if (deny != holds) Assert.StartsWith(full[..full.IndexOf(" S=")], text);
++            else
++            {
++                Assert.StartsWith($"A={M} W={M} R={M} S=", text);
++                Assert.DoesNotContain("12.00", text);
++            }
++        }
++    });
++
++    /// <summary>The criteria sit on the record a path walks to, and go through its own unreadable reference.</summary>
++    [Theory, InlineData(false), InlineData(true)]
++    public void Criteria_on_the_referenced_record_are_judged_too(bool prefetch)
++    {
++        const string template = "S={Workflow.StateKey} T={Title}";
++        var note = Notified(template);
++        var (denied, _) = Reader(r => r.AddMemberPermission<WorkflowInstance>(SecurityOperations.Read, "StateKey", "[Definition.Version] = 1", SecurityPermissionState.Deny));
++        var (allowed, _) = Reader(r => r.AddMemberPermission<WorkflowInstance>(SecurityOperations.Read, "StateKey", "[Definition.Version] = 2", SecurityPermissionState.Deny));
++        Assert.Equal($"S={M} T=Desk", RenderFor(note, denied, prefetch));
++        Assert.Equal("S=draft T=Desk", RenderFor(note, allowed, prefetch));
++    }
++
++    [Theory, InlineData(false), InlineData(true)]
++    public void A_second_role_that_grants_the_member_shows_it(bool allMembers) => WithAllMembers(allMembers, () =>
++    {
++        var (name, me) = Reader(r => r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount", Mine, SecurityPermissionState.Deny));
++        var note = Notified("A={Amount}", buyerId: me);
++        Assert.Equal($"A={M}", RenderFor(note, name));
++        AlsoIn(name, r => r.AddTypePermission<PurchaseRequest>(SecurityOperations.Read, SecurityPermissionState.Allow));
++        Assert.Equal("A=12.00", RenderFor(note, name));
++    });
++
++    /// <summary>Plan review B1: with the reference mode on, one role may read a user a readable request refers to (nothing
++    /// refers to this one any more), the other denies the name. Judged role by role neither gives the right, but DevExpress
++    /// adds the roles up and shows the name in the application: the notice shows what the application shows.</summary>
++    [Theory, InlineData(true), InlineData(false)]
++    public void Two_roles_add_up_as_they_do_in_the_application(bool byCriteria) => WithAllMembers(true, () =>
++    {
++        Guid gone;
++        var userName = $"was-buyer-{Guid.NewGuid():N}";
++        using (var os = db.NewObjectSpace())
++        {
++            var u = os.CreateObject<ApplicationUser>();
++            (u.UserName, u.IsActive) = (userName, true);
++            os.CommitChanges();
++            gone = u.ID;
++        }
++        var (name, _) = Reader(_ => { });
++        AlsoIn(name, r =>
++        {
++            if (byCriteria) r.AddObjectPermission<ApplicationUser>(SecurityOperations.Read, $"[UserName] = '{userName}'", SecurityPermissionState.Allow);
++            else r.AddTypePermission<ApplicationUser>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            r.AddMemberPermission<ApplicationUser>(SecurityOperations.Read, nameof(ApplicationUser.UserName), null, SecurityPermissionState.Deny);
++        });
++        var note = Notified("U={Buyer.UserName}", buyerId: gone);
++        Change(note, pr => { Assert.NotNull(pr.Buyer); pr.Buyer = null; });
++        using var provider = LogOn(name, out _);
++        using var secured = provider.CreateObjectSpace();
++        Assert.Equal(userName, secured.GetObjectByKey<ApplicationUser>(gone).UserName);
++        Assert.Equal($"U={userName}", RenderFor(note, name));
++    });
++
++    /// <summary>Plan review B2: a member renamed since the snapshot. DevExpress has no criteria for it, which is no grant; the
++    /// role's criteria on the type must not make it one.</summary>
++    [Fact] public void A_member_that_no_longer_exists_masks()
++    {
++        var (name, _) = Reader(r => r.AddObjectPermission<PurchaseRequest>(SecurityOperations.Read, "[Title] = 'Desk'", SecurityPermissionState.Allow), subject: false);
++        var note = Notified("T={Title}");
++        Assert.Equal("T=Desk", RenderFor(note, name));
++        Guid subject;
++        using (var os = db.NewObjectSpace()) subject = os.GetObjectByKey<WorkflowNotification>(note).Instance!.SubjectId;
++        SetSnapshot(note, $$"""{"Title":{"Text":"old","Reads":[{"Type":"{{typeof(PurchaseRequest).FullName}}","Key":"{{subject}}","Member":"Renamed"}] } }""");
++        Assert.Equal($"T={M}", RenderFor(note, name));
++    }
++
++    /// <summary>Plan review B3: a denied value that is 0 gives itself away as well.</summary>
++    [Fact] public void A_calculated_member_does_not_show_a_denied_default_value()
++    {
++        var (name, me) = Reader(r => r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount", Mine, SecurityPermissionState.Deny));
++        var note = Notified("S={Summary}", buyerId: me);
++        Assert.Equal($"S={M}", RenderFor(note, name));
++        Change(note, pr => pr.Amount = 0);
++        Assert.Equal($"S={M}", RenderFor(note, name));
++    }
++
++    /// <summary>Plan review S1: such a role has no right to the key and the other members; those are blanked or say nothing.</summary>
++    [Theory, InlineData(false), InlineData(true)]
++    public void A_role_with_only_member_grants_sees_a_calculated_member(bool prefetch)
++    {
++        var (name, _) = Reader(r => r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Title;Amount;Summary", null, SecurityPermissionState.Allow), subject: false);
++        Assert.Equal("S=Desk (12.00)", RenderFor(Notified("S={Summary}"), name, prefetch));
++    }
++
++    /// <summary>Plan review S2: criteria over an unmapped member have no SQL form. That read masks; the rest still renders.</summary>
++    [Theory, InlineData("[Summary] = 'x'"), InlineData("[Summary] <> 'x'")]
++    public void Criteria_the_database_cannot_judge_mask(string criteria)
++    {
++        var (name, _) = Reader(r => r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount", criteria, SecurityPermissionState.Deny));
++        Assert.Equal($"T=Desk A={M}", RenderFor(Notified("T={Title} A={Amount}"), name));
++    }
++
++    /// <summary>The check switches the context's security off for its own query only, also when that query fails.</summary>
++    [Theory, InlineData(Mine), InlineData("[Summary] = 'x'")]
++    public void The_space_is_secured_again_after_a_render(string criteria)
++    {
++        var (name, me) = Reader(r =>
++        {
++            r.AddObjectPermission<PurchaseRequest>(SecurityOperations.Read, "[Title] = 'Lamp'", SecurityPermissionState.Deny);
++            r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount", criteria, SecurityPermissionState.Deny);
++        });
++        var (note, hidden) = (Notified("A={Amount}", buyerId: me), Notified());
++        Change(hidden, pr => pr.Title = "Lamp");
++        using var provider = LogOn(name, out var security);
++        using var secured = provider.CreateObjectSpace();
++        using var outbox = db.NewObjectSpace();
++        Assert.Equal($"A={M}", WorkflowNotifications.Render(outbox.GetObjectByKey<WorkflowNotification>(note), secured, security));
++        Assert.Null(secured.GetObjectByKey<PurchaseRequest>(outbox.GetObjectByKey<WorkflowNotification>(hidden).Instance!.SubjectId));
++        Assert.Empty(secured.GetObjects<PurchaseRequest>(CriteriaOperator.Parse("[Title] = 'Lamp'")));
++    }
++
++    [Theory, InlineData(false), InlineData(true)]
++    public void A_row_without_snapshot_masks_a_member_denied_by_criteria(bool prefetch)
++    {
++        var (name, me) = Reader(r => r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount", Mine, SecurityPermissionState.Deny));
++        var (mine, theirs) = (Notified("A={Amount}", buyerId: me), Notified("A={Amount}"));
++        SetSnapshot(mine, null);
++        SetSnapshot(theirs, null);
++        Assert.Equal($"A={M}", RenderFor(mine, name, prefetch));
++        Assert.Equal("A=12.00", RenderFor(theirs, name, prefetch));
++    }
++
++    /// <summary>Review round 2, F2: the database says the reader may see the amount, but DevExpress blanked it in their space,
++    /// so a text made there would show 0 as if it were real. With prefetch DevExpress judges this one right.</summary>
++    [Theory, InlineData(false), InlineData(true)]
++    public void A_wrongly_blanked_value_masks_instead_of_showing_zero(bool prefetch)
++    {
++        var (name, me) = Reader(r =>
++        {
++            r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Title;Buyer;Summary", null, SecurityPermissionState.Allow);
++            r.AddMemberPermission<PurchaseRequest>(SecurityOperations.Read, "Amount", Mine, SecurityPermissionState.Allow);
++        }, subject: false);
++        var note = Notified("A={Amount} S={Summary}", buyerId: me);
++        var summary = prefetch ? "Desk (12.00)" : M;
++        Assert.Equal($"A=12.00 S={summary}", RenderFor(note, name, prefetch));   // the snapshot holds the amount
++        SetSnapshot(note, null);
++        Assert.Equal($"A={(prefetch ? "12.00" : M)} S={summary}", RenderFor(note, name, prefetch));
++    }
++
++    /// <summary>Review round 2, F1: a stored list of values and a collection of records can hold what the reader may not see as
++    /// well; a calculated member over them must not show it.</summary>
++    [Theory]
++    [InlineData("Tags", Mine, "secret", 1, false)]     // left there, though denied
++    [InlineData("Tags", NotMine, "", 1, false)]        // blanked, though readable
++    [InlineData("Tags", null, "", 1, true)]
++    [InlineData("Lines", null, "secret", 0, true)]     // DevExpress empties a denied collection
++    [InlineData("Lines", Mine, "secret", 0, true)]     // by criteria too: those the database judges
++    [InlineData("BuyerId", null, "secret", 1, false)]  // a foreign key is never blanked
++    [InlineData("Name", null, "secret", 1, true)]
++    public void Lists_and_foreign_keys_count_for_a_calculated_member(string member, string? criteria, string tags, int lines, bool shows)
++    {
++        var (name, me) = Reader(r =>
++        {
++            r.AddTypePermission<OtherSubject>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            r.AddTypePermission<OtherLine>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            r.AddMemberPermission<OtherSubject>(SecurityOperations.Read, member, criteria, SecurityPermissionState.Deny);
++        });
++        Guid id;
++        using (var ctx = db.NewSubjectsContext())
++        {
++            var s = ctx.CreateProxy<OtherSubject>();
++            (s.Name, s.BuyerId) = ("Desk", me);
++            s.Tags.Add("secret");
++            ctx.OtherSubjects.Add(s);
++            var line = ctx.CreateProxy<OtherLine>();
++            line.Subject = s;
++            ctx.OtherLines.Add(line);
++            ctx.SaveChanges();
++            id = s.ID;
++        }
++        using var provider = LogOn<TestSubjectsDbContext>(name, out var security);
++        using var secured = (EFCoreObjectSpace)provider.CreateObjectSpace();
++        var subject = secured.GetObjectByKey<OtherSubject>(id);
++        Assert.Equal((tags, lines, shows), (subject.Tags == null ? "" : subject.TagText, subject.LineCount, new ReadJudge(secured, security).ShowsOnlyReadable(subject)));
++    }
++
++    /// <summary>A record of an additional object space (a second DbContext, a tenant's shared data) is judged in its own space:
++    /// the outer one knows neither the type nor the right security switch.</summary>
++    [Theory, InlineData(Mine, false), InlineData(NotMine, true)]
++    public void A_record_of_an_additional_object_space_is_judged_there(string denied, bool reads)
++    {
++        var (name, me) = Reader(r =>
++        {
++            r.AddTypePermission<OtherSubject>(SecurityOperations.Read, SecurityPermissionState.Allow);
++            r.AddMemberPermission<OtherSubject>(SecurityOperations.Read, "Amount", denied, SecurityPermissionState.Deny);
++        });
++        Guid id;
++        using (var ctx = db.NewSubjectsContext())
++        {
++            var s = ctx.CreateProxy<OtherSubject>();
++            (s.Name, s.Amount, s.BuyerId) = ("Desk", 12, me);
++            ctx.OtherSubjects.Add(s);
++            ctx.SaveChanges();
++            id = s.ID;
++        }
++        using var outerProvider = LogOn(name, out var security);
++        using var innerProvider = new SecuredEFCoreObjectSpaceProvider<TestSubjectsDbContext>(security, XafTypesInfo.Instance, db.ConnectionString, (b, cs) => b.UseConnectionString(cs));
++        using var outer = (EFCoreObjectSpace)outerProvider.CreateObjectSpace();
++        using var inner = innerProvider.CreateObjectSpace();
++        outer.AdditionalObjectSpaces.Add(inner);
++        var judge = new ReadJudge(outer, security);
++        var subject = outer.GetObjectByKey<OtherSubject>(id);
++        Assert.Equal(reads, judge.MayRead(subject, "Amount"));
++        Assert.True(judge.MayRead(subject, "Name"));
++        Assert.True(inner.GetObjectByKey<OtherSubject>(id) != null);
++    }
++
++    /// <summary>Review round 2, F3: criteria without a SQL form mask, a failing database does not.</summary>
++    [Fact] public void A_database_failure_is_no_judgement()
++    {
++        Assert.True(ReadJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("transient", new TimeoutException()))));
++        Assert.False(ReadJudge.FromDatabase(new System.Reflection.TargetInvocationException(new InvalidOperationException("no translation"))));
++    }
++}
++
++/// <summary>Tests that change <c>SecurityStrategy.AutoAssociationReferencePropertyMode</c>, a static: not beside any other class.</summary>
++[CollectionDefinition(Name, DisableParallelization = true)]
++public class ReferenceModeCollection
++{
++    public const string Name = "Reference mode";
++}
+diff --git a/tests/XafStateless.Module.Tests/NotificationRenderTests.cs b/tests/XafStateless.Module.Tests/NotificationRenderTests.cs
+index a893584..bdfb584 100644
+--- a/tests/XafStateless.Module.Tests/NotificationRenderTests.cs
++++ b/tests/XafStateless.Module.Tests/NotificationRenderTests.cs
+@@ -18,7 +18,7 @@ namespace XafStateless.Module.Tests;
+ /// <summary>CARD-2597: a notification keeps its template; <see cref="WorkflowNotifications.Render"/> fills it per recipient
+ /// from that recipient's secured space, masking what they may not read. CARD-2788: the values are those at notify time
+ /// (a snapshot in a shadow column); the permission checks still run per recipient, on the records the notice read.</summary>
+-public class NotificationRenderTests : IClassFixture<TestDb>
++public partial class NotificationRenderTests : IClassFixture<TestDb>
+ {
+     const string Template = "T={Title} A={Amount} B={Buyer} U={Buyer.UserName}";
+     const string M = WorkflowNotifications.Masked;
+@@ -87,11 +87,14 @@ public class NotificationRenderTests : IClassFixture<TestDb>
+ 
+     /// <summary>A secured provider logged on as <paramref name="userName"/>, as PermissionTests builds one; <paramref name="prefetch"/>
+     /// as the demo's and BPG's hosts set it (<c>PreFetchReferenceProperties()</c>).</summary>
+-    SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security, bool prefetch = false)
++    SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security, bool prefetch = false) =>
++        LogOn<DemoEFCoreDbContext>(userName, out security, prefetch);
++
++    SecuredEFCoreObjectSpaceProvider<TContext> LogOn<TContext>(string userName, out SecurityStrategyComplex security, bool prefetch = false) where TContext : DbContext
+     {
+         var auth = new AuthenticationStandard();
+         security = new SecurityStrategyComplex(typeof(ApplicationUser), typeof(PermissionPolicyRole), auth);
+-        var provider = new SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext>(security, XafTypesInfo.Instance, db.ConnectionString,
++        var provider = new SecuredEFCoreObjectSpaceProvider<TContext>(security, XafTypesInfo.Instance, db.ConnectionString,
+             (builder, cs) => { builder.UseConnectionString(cs); builder.AddInterceptors(new EFCoreOptimisticLockInterceptor()); })
+             { PreFetchReferenceProperties = prefetch };
+         auth.SetLogonParameters(new AuthenticationStandardLogonParameters(userName, ""));
+@@ -348,14 +351,15 @@ public class NotificationRenderTests : IClassFixture<TestDb>
+         Assert.Equal($"T=Desk A=12.00 B={M} U={M}", RenderFor(id, "OneUser", prefetch));
+     }
+ 
+-    /// <summary>A readable reference reassigned to a hidden one: the notice named the readable record, so it shows. (Up to
+-    /// DevExpress 26.1.6 a prefetch masked it: the hidden target was loaded; 26.2 detaches it.)</summary>
++    /// <summary>A readable reference reassigned to a hidden one: the reader may no longer read the subject's reference (its
++    /// criteria include those on the record it refers to now), so what it named before is masked too (CARD-3673).</summary>
+     [Theory, InlineData(false), InlineData(true)]
+-    public void A_readable_reference_reassigned_to_a_hidden_one_still_shows(bool prefetch)
++    public void A_readable_reference_reassigned_to_a_hidden_one_is_masked(bool prefetch)
+     {
+         var id = Notified(buyerId: someoneElse);
+-        Change(id, pr => pr.Buyer = ((IObjectSpaceLink)pr).ObjectSpace.GetObjectByKey<ApplicationUser>(buyer));
+         Assert.Equal("T=Desk A=12.00 B=someone-else U=someone-else", RenderFor(id, "OneUser", prefetch));
++        Change(id, pr => pr.Buyer = ((IObjectSpaceLink)pr).ObjectSpace.GetObjectByKey<ApplicationUser>(buyer));
++        Assert.Equal($"T=Desk A=12.00 B={M} U={M}", RenderFor(id, "OneUser", prefetch));
+     }
+ 
+     /// <summary>References the user may not read (the buyer, the workflow instance) are blank in their space (DevExpress 26.2
+diff --git a/tests/XafStateless.Module.Tests/TestSubjects.cs b/tests/XafStateless.Module.Tests/TestSubjects.cs
+index 8195cb9..95fe1fc 100644
+--- a/tests/XafStateless.Module.Tests/TestSubjects.cs
++++ b/tests/XafStateless.Module.Tests/TestSubjects.cs
+@@ -33,6 +33,17 @@ public class OtherSubject : BaseObject, IWorkflowSubject
+     [ForeignKey(nameof(TicketId))] public virtual Ticket? Ticket { get; set; }
+     public virtual Agent? Agent { get; set; }
+     public virtual Vault? Vault { get; set; }
++    // CARD-3673: stored members that XAF calls a list, and calculated members over them
++    public virtual IList<string> Tags { get; set; } = new List<string>();
++    public virtual IList<OtherLine> Lines { get; set; } = new System.Collections.ObjectModel.ObservableCollection<OtherLine>();
++    [NotMapped] public string TagText => string.Join(", ", Tags);
++    [NotMapped] public int LineCount => Lines.Count;
++}
++
++/// <summary>A line of an <see cref="OtherSubject"/>.</summary>
++public class OtherLine : BaseObject
++{
++    public virtual OtherSubject? Subject { get; set; }
+ }
+ 
+ /// <summary>Shown as a hidden member (CARD-2909): {Vault} must not show it.</summary>
+@@ -101,6 +112,7 @@ public class TestSubjectsDbContext(DbContextOptions<TestSubjectsDbContext> optio
+ {
+     public DbSet<ConvertedSubject> ConvertedSubjects { get; set; }
+     public DbSet<OtherSubject> OtherSubjects { get; set; }
++    public DbSet<OtherLine> OtherLines { get; set; }
+     public DbSet<Contact> Contacts { get; set; }
+     public DbSet<Desk> Desks { get; set; }
+     public DbSet<Bare> Bares { get; set; }

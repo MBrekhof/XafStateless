@@ -18,7 +18,7 @@ namespace XafStateless.Module.Tests;
 /// <summary>CARD-2597: a notification keeps its template; <see cref="WorkflowNotifications.Render"/> fills it per recipient
 /// from that recipient's secured space, masking what they may not read. CARD-2788: the values are those at notify time
 /// (a snapshot in a shadow column); the permission checks still run per recipient, on the records the notice read.</summary>
-public class NotificationRenderTests : IClassFixture<TestDb>
+public partial class NotificationRenderTests : IClassFixture<TestDb>
 {
     const string Template = "T={Title} A={Amount} B={Buyer} U={Buyer.UserName}";
     const string M = WorkflowNotifications.Masked;
@@ -87,11 +87,14 @@ public class NotificationRenderTests : IClassFixture<TestDb>
 
     /// <summary>A secured provider logged on as <paramref name="userName"/>, as PermissionTests builds one; <paramref name="prefetch"/>
     /// as the demo's and BPG's hosts set it (<c>PreFetchReferenceProperties()</c>).</summary>
-    SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security, bool prefetch = false)
+    SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security, bool prefetch = false) =>
+        LogOn<DemoEFCoreDbContext>(userName, out security, prefetch);
+
+    SecuredEFCoreObjectSpaceProvider<TContext> LogOn<TContext>(string userName, out SecurityStrategyComplex security, bool prefetch = false) where TContext : DbContext
     {
         var auth = new AuthenticationStandard();
         security = new SecurityStrategyComplex(typeof(ApplicationUser), typeof(PermissionPolicyRole), auth);
-        var provider = new SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext>(security, XafTypesInfo.Instance, db.ConnectionString,
+        var provider = new SecuredEFCoreObjectSpaceProvider<TContext>(security, XafTypesInfo.Instance, db.ConnectionString,
             (builder, cs) => { builder.UseConnectionString(cs); builder.AddInterceptors(new EFCoreOptimisticLockInterceptor()); })
             { PreFetchReferenceProperties = prefetch };
         auth.SetLogonParameters(new AuthenticationStandardLogonParameters(userName, ""));
@@ -348,14 +351,15 @@ public class NotificationRenderTests : IClassFixture<TestDb>
         Assert.Equal($"T=Desk A=12.00 B={M} U={M}", RenderFor(id, "OneUser", prefetch));
     }
 
-    /// <summary>A readable reference reassigned to a hidden one: the notice named the readable record, so it shows. (Up to
-    /// DevExpress 26.1.6 a prefetch masked it: the hidden target was loaded; 26.2 detaches it.)</summary>
+    /// <summary>A readable reference reassigned to a hidden one: the reader may no longer read the subject's reference (its
+    /// criteria include those on the record it refers to now), so what it named before is masked too (CARD-3673).</summary>
     [Theory, InlineData(false), InlineData(true)]
-    public void A_readable_reference_reassigned_to_a_hidden_one_still_shows(bool prefetch)
+    public void A_readable_reference_reassigned_to_a_hidden_one_is_masked(bool prefetch)
     {
         var id = Notified(buyerId: someoneElse);
-        Change(id, pr => pr.Buyer = ((IObjectSpaceLink)pr).ObjectSpace.GetObjectByKey<ApplicationUser>(buyer));
         Assert.Equal("T=Desk A=12.00 B=someone-else U=someone-else", RenderFor(id, "OneUser", prefetch));
+        Change(id, pr => pr.Buyer = ((IObjectSpaceLink)pr).ObjectSpace.GetObjectByKey<ApplicationUser>(buyer));
+        Assert.Equal($"T=Desk A=12.00 B={M} U={M}", RenderFor(id, "OneUser", prefetch));
     }
 
     /// <summary>References the user may not read (the buyer, the workflow instance) are blank in their space (DevExpress 26.2

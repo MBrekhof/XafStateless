@@ -488,7 +488,10 @@ are read, and the subject is loaded in `space`. Each placeholder shows its value
 as a rejection reason cleared on resubmit, does not rewrite the notice), and the permission checks run now, for that
 recipient, on the records the placeholder read then (loaded again by key through a secured query):
 - a member they may not read (member deny, or a reference to a type they may not read): `*******`
-  (`WorkflowNotifications.Masked`);
+  (`WorkflowNotifications.Masked`). A permission's criteria are judged by the database (CARD-3673), not by `CanRead`:
+  since DevExpress 26.1.7 that answers wrongly for criteria through a reference the recipient may not read
+  (`[Owner.ID] = CurrentUserId()` without a read right on users). Criteria that have no SQL form (over a `[NotMapped]`
+  member, for example) mask that member;
 - a reference to a record their criteria hide, or one deleted since: `*******`, with or without
   `PreFetchReferenceProperties()`;
 - the whole subject unreadable, or not found: every placeholder `*******`;
@@ -497,14 +500,18 @@ recipient, on the records the placeholder read then (loaded again by key through
 
 A **calculated member** (a getter without a column, `[NotMapped]`) is not snapshotted: its getter reads members no
 permission check sees, so it is filled when the notice is shown, from the recipient's space (where what they may not read
-is already blanked), as 0.4 did. The same holds for a collection (`{Lines.Count}` would count rows the recipient's
+is already blanked), as 0.4 did. When DevExpress left a value in that record that the recipient may not read, or
+blanked one they may read, the placeholder is masked. DevExpress never blanks a declared foreign key (`BuyerId` beside `Buyer`),
+so a role with member grants only needs a grant on it too. A denied reference that really is empty cannot be told from a
+blanked one. That covers the record the calculated member is on; a getter that reads on into another record shows
+what DevExpress loaded there, so keep such a member out of a notification's text. The same holds for a collection (`{Lines.Count}` would count rows the recipient's
 criteria hide), a reference whose default member is calculated or has none, and a record with a composite key. A default
 member that is itself a reference is followed. `space` must be the recipient's EF Core object space, and `security` its
 strategy (not a non-persistent or composite space, not a non-secured space with a strategy): anything else masks every
 placeholder, as does a notification deleted since it was loaded.
 
-Checks judge the records the notice named, as they are now, not what the subject refers to since: a reference reassigned
-to a record the recipient may not read still shows the old one if they may read that. A
+Checks judge the records the notice named, as they are now. The subject's reference itself must be readable now as well: once
+it is reassigned to a record the recipient may not read, the notice masks the old one too. A
 role notification is rendered once per user of the role, never once per row: a text rendered for one user may hold what
 another may not read. `security: null` fills everything in a non-secured space (for a log, never for mail) and masks
 everything in a secured one. A row written by 0.4.x (no snapshot) is filled from the subject as it is at render time; a

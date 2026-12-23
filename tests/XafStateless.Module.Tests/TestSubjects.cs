@@ -33,6 +33,18 @@ public class OtherSubject : BaseObject, IWorkflowSubject
     [ForeignKey(nameof(TicketId))] public virtual Ticket? Ticket { get; set; }
     public virtual Agent? Agent { get; set; }
     public virtual Vault? Vault { get; set; }
+    // CARD-3673: stored members that XAF calls a list, and calculated members over them
+    public virtual IList<string> Tags { get; set; } = new List<string>();
+    public virtual IList<OtherLine> Lines { get; set; } = new System.Collections.ObjectModel.ObservableCollection<OtherLine>();
+    [NotMapped] public string TagText => string.Join(", ", Tags);
+    [NotMapped] public int LineCount => Lines.Count;
+    [NotMapped] public string DeskText => $"{Name} ({Desk?.Code})";
+}
+
+/// <summary>A line of an <see cref="OtherSubject"/>.</summary>
+public class OtherLine : BaseObject
+{
+    public virtual OtherSubject? Subject { get; set; }
 }
 
 /// <summary>Shown as a hidden member (CARD-2909): {Vault} must not show it.</summary>
@@ -101,6 +113,7 @@ public class TestSubjectsDbContext(DbContextOptions<TestSubjectsDbContext> optio
 {
     public DbSet<ConvertedSubject> ConvertedSubjects { get; set; }
     public DbSet<OtherSubject> OtherSubjects { get; set; }
+    public DbSet<OtherLine> OtherLines { get; set; }
     public DbSet<Contact> Contacts { get; set; }
     public DbSet<Desk> Desks { get; set; }
     public DbSet<Bare> Bares { get; set; }

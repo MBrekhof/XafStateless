@@ -51,11 +51,12 @@ public static class WorkflowNotifications
         if (space is not EFCoreObjectSpace { IsDisposed: false, DbContext: { } ctx } || (security != null) != (space is ISecuredObjectSpace))
             return AllMasked();
         if (!TryReadSnapshot(ctx, note, out var snapshot)) return AllMasked();
+        var judge = security == null ? null : new ReadJudge((EFCoreObjectSpace)space, security);
 
         var loaded = new Dictionary<(Type, object), object?>();
         var (typeName, key) = note.Instance is { } i ? (i.SubjectType, i.SubjectId) : ("", Guid.Empty);
         var type = space.TypesInfo.FindTypeInfo(typeName);
-        var subject = type is { IsPersistent: true, KeyMembers: [{ MemberType: var kt }] } && kt == typeof(Guid) && space.IsKnownType(type.Type)
+        var subject = type is { IsPersistent: true, KeyMembers: [{ MemberType: var kt }] } && kt == typeof(Guid) && Holds(space, type.Type)
             ? Load(space, type, key, loaded) : null;
         if (subject == null) return AllMasked();
 
@@ -67,10 +68,12 @@ public static class WorkflowNotifications
             if (snapshot != null)
             {
                 if (!snapshot.TryGetValue(name, out var e)) return Masked;
-                if (!e.Live) return security == null || e.Reads.All(r => MayRead(space, security, r, loaded)) ? e.Text : Masked;
+                if (!e.Live) return judge == null || e.Reads.All(r => MayRead(space, judge, r, loaded)) ? e.Text : Masked;
             }
             var (text, reads, _) = Walk(space.TypesInfo, type!, subject, name);   // a 0.4.x row, or a Live placeholder: now
-            return security == null || reads.All(r => security.CanRead(space, r.Owner, r.Member)) ? text : Masked;
+            return judge == null || reads.All(r => judge.MayRead(r.Owner, r.Member)
+                    && (Stored(space.TypesInfo, r.Owner, r.Member) ? !ReadJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
+                ? text : Masked;
         });
     }
 
@@ -173,12 +176,19 @@ public static class WorkflowNotifications
         return snapshot != null && snapshot.Values.All(e => e is { Text: not null, Reads: not null } && e.Reads.All(r => r is { Type: not null, Key: not null }));
     }
 
-    static bool MayRead(IObjectSpace space, IRequestSecurityStrategy security, Read read, Dictionary<(Type, object), object?> loaded) =>
+    /// <summary>False when the text came from code (a calculated member, a record's ToString), which reads members no check names.</summary>
+    static bool Stored(ITypesInfo types, object owner, string? member) =>
+        member != null && types.FindTypeInfo(owner.GetType()).FindMember(member) is { IsPersistent: true };
+
+    /// <summary>True when the space, or an additional object space of it, holds the type.</summary>
+    static bool Holds(IObjectSpace space, Type type) => space is EFCoreObjectSpace ef && ef.IsKnownType(type, true);
+
+    static bool MayRead(IObjectSpace space, ReadJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
         space.TypesInfo.FindTypeInfo(read.Type) is { IsPersistent: true, KeyMembers: [var keyMember] } type
-        && space.IsKnownType(type.Type)
+        && Holds(space, type.Type)
         && ParseKey(keyMember.MemberType, read.Key) is { } key
         && Load(space, type, key, loaded) is { } record
-        && security.CanRead(space, record, read.Member);
+        && judge.MayRead(record, read.Member);
 
     /// <summary>The record by key through a query, never GetObjectByKey: that returns an entity the space already tracks (one
     /// prefetched through another row) without asking the database, so a record the user's criteria hide would pass.</summary>
