@@ -11,11 +11,10 @@
 - **Test databases (CARD-2767, `8d6d295`)** are created one at a time (error 1807 on `model`). Still run the Module suite as one
   process: two at once overload LocalDB.
 - **AllMembers (CARD-3682, `295df43`):** docs only.
-- **Local package 0.7.0-dx262d** in `C:\Projects\dx262-feed`: the release candidate (dx262c has the fault above; do not
-  release it). Not on the private feed.
-  Green on dx262d: BPGDemo `9d2d50f` (78 of 78 workflow tests) and BPG's gate on it (10 of 10 browser tests).
-- **Release (CARD-3655)** waits for Martin's go only; it must cover CARD-3681. Then tell BPG and the BPGDemo session the
-  version and SHA.
+- **0.7.0 published** to the private feed (Engine, Module, Blazor; Martin's go 2026-12-23, CARD-3655), release commit
+  `c821cfe`, DevExpress `[26.2.3,26.3)`. Same library code as the tested 0.7.0-dx262d (`01fd9b4`): BPGDemo `9d2d50f` 78 of 78
+  workflow tests, BPG's gate 10 of 10 browser tests. A scratch restore from the feed resolves 0.7.0 and DevExpress 26.2.3.
+  BPGDemo and BPG still replace the prerelease with 0.7.0.
 - The test database `XafStatelessE2E3653` is still on LocalDB.
 
 # Previous session — 2026-12-20
@@ -49,7 +48,7 @@
   5.6.0, Microsoft.Data.SqlClient 6.1.8. The direct Crypto.Xml reference (demo) and the EF InMemory/Design references
   (Module) are gone: DevExpress asks for 10.0.16 itself. No NuGet vulnerability warnings left. No source change in `src`
   or `demo`.
-- **Not released; `PackageVersion` is still 0.6.0.** Martin (2026-12-20): release once BPG moves to DevExpress 26.2
+- **Not released then (0.7.0 is out since 2026-12-23).** Martin (2026-12-20): release once BPG moves to DevExpress 26.2
   (CARD-3655; noted on BPG's CARD-3426). BPG stays on 0.6.0 until then; 0.6.0 refuses 26.2, so both bumps land together.
 - **Behaviour change:** 26.2 detaches and nulls a prefetched reference the user may not read. A notification whose named
   buyer is readable still shows it after the request was reassigned to a hidden one (26.1.6 masked it with prefetch). New
