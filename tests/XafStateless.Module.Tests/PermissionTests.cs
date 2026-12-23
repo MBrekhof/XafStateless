@@ -61,16 +61,67 @@ public class PermissionTests : IClassFixture<TestDb>
     /// <summary>A secured provider logged on as <paramref name="userName"/> (built as the demo builds a user's space).</summary>
     SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName) => LogOn(userName, out _);
 
-    SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security)
+    SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext> LogOn(string userName, out SecurityStrategyComplex security, bool prefetch = false)
     {
         var auth = new AuthenticationStandard();
         security = new SecurityStrategyComplex(typeof(ApplicationUser), typeof(PermissionPolicyRole), auth);
         var provider = new SecuredEFCoreObjectSpaceProvider<DemoEFCoreDbContext>(security, XafTypesInfo.Instance, db.ConnectionString,
-            (builder, cs) => { builder.UseConnectionString(cs); builder.AddInterceptors(new EFCoreOptimisticLockInterceptor()); });
+            (builder, cs) => { builder.UseConnectionString(cs); builder.AddInterceptors(new EFCoreOptimisticLockInterceptor()); })
+            { PreFetchReferenceProperties = prefetch };
         auth.SetLogonParameters(new AuthenticationStandardLogonParameters(userName, ""));
         var s = security;
         using (var logon = ((INonsecuredObjectSpaceProvider)provider).CreateNonsecuredObjectSpace()) s.Logon(logon);
         return provider;
+    }
+
+    /// <summary>CARD-3654: a role that reads instances but not definitions (<see cref="WorkflowPermissions.GrantRequesterRows"/>
+    /// without GrantParticipant). DevExpress 26.2 empties the definition reference; the locks still show.</summary>
+    [Theory, InlineData(false), InlineData(true)]
+    public void Locked_editors_are_disabled_for_a_user_who_cannot_read_the_definition(bool prefetch)
+    {
+        var name = $"no-def-{Guid.NewGuid():N}";
+        using (var os = db.NewObjectSpace())
+        {
+            var role = os.CreateObject<PermissionPolicyRole>();
+            role.Name = name;
+            role.AddTypePermission<PurchaseRequest>(SecurityOperations.Read, SecurityPermissionState.Allow);
+            role.AddTypePermission<WorkflowInstance>(SecurityOperations.Read, SecurityPermissionState.Allow);
+            var user = os.CreateObject<ApplicationUser>();
+            (user.UserName, user.IsActive) = (name, true);
+            user.SetPassword("");
+            user.Roles.Add(role);
+            os.CommitChanges();
+            ((ISecurityUserWithLoginInfo)user).CreateUserLoginInfo(SecurityDefaults.PasswordAuthentication, os.GetKeyValueAsString(user));
+            os.CommitChanges();
+        }
+        Guid id;
+        using (var os = db.NewObjectSpace())
+        {
+            var pr = os.CreateObject<PurchaseRequest>();
+            pr.Title = "Desk";
+            os.CommitChanges();
+            id = pr.ID;
+        }
+        var flow = Publish(new WorkflowDef(name, 1, "a",
+            [new("a", "A", StateKind.Manual), new("b", "B", StateKind.Manual, Locked: ["Amount"]), new("c", "C", StateKind.Final, Locked: ["Buyer"])],
+            [new("a", "Go", "b"), new("b", "End", "c")]));
+        var caller = db.Caller("alice", "Approvers");
+        Assert.True(rt.Start(caller, typeof(PurchaseRequest), id, flow).Ok);
+        Assert.True(rt.Fire(caller, typeof(PurchaseRequest), id, "Go").Ok);
+
+        using var provider = LogOn(name, out _, prefetch);
+        using var secured = provider.CreateObjectSpace();
+        var (lockable, locked) = StateLockAppearanceController.Locks(new DefinitionStore(), secured, secured.GetObjectsQuery<PurchaseRequest>().Single(p => p.ID == id));
+        Assert.Equal(["Amount", "Buyer"], lockable.Order());
+        Assert.Equal(["Amount"], locked);
+
+        using (var ctx = db.NewDbContext())   // a definition deleted outside the module locks nothing, and breaks nothing
+        {
+            var table = ctx.Model.FindEntityType(typeof(WorkflowDefinition))!.GetTableName();
+            Assert.Equal(1, ctx.Database.ExecuteSqlRaw($"UPDATE [{table}] SET GCRecord = 1 WHERE Name = {{0}}", flow));
+        }
+        using var later = provider.CreateObjectSpace();
+        Assert.Empty(StateLockAppearanceController.Locks(new DefinitionStore(), later, later.GetObjectsQuery<PurchaseRequest>().Single(p => p.ID == id)).Lockable);
     }
 
     IReadOnlyList<string> Roles()

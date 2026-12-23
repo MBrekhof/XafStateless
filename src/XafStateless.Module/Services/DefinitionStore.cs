@@ -24,6 +24,13 @@ public sealed class DefinitionStore
         return state == DefinitionState.Draft || InTransaction(ctx) ? def : cache.GetOrAdd(definitionId, def);
     }
 
+    /// <summary>The definition a saved instance is pinned to, from the database (needs no Read on definitions); null: no such
+    /// row, or its definition is gone (which locks nothing, as in <see cref="StateLockGuard"/>).</summary>
+    internal Guid? DefinitionOf(IObjectSpace os, Guid instanceId) => os is EFCoreObjectSpace { DbContext: { } ctx }
+        && RawSql.Rows<WorkflowInstance>(ctx, nameof(WorkflowInstance.ID), [instanceId], RawSql.ForeignKey<WorkflowInstance>(ctx, nameof(WorkflowInstance.Definition))) is [[Guid id]]
+        && RawSql.Rows<WorkflowDefinition>(ctx, nameof(WorkflowDefinition.ID), [id], nameof(WorkflowDefinition.ID)).Count == 1
+            ? id : null;
+
     /// <summary>The Published definitions for <paramref name="subject"/>'s entity type (never a proxy type): what a subject without
     /// a workflow is locked by (CARD-2713). Read from the database, so it needs no Read on definitions.</summary>
     public IReadOnlyList<WorkflowDef> PublishedFor(IObjectSpace os, object subject)

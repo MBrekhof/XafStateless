@@ -1,5 +1,6 @@
 using DevExpress.ExpressApp;
 using DevExpress.ExpressApp.ConditionalAppearance;
+using DevExpress.ExpressApp.EFCore;
 using Microsoft.Extensions.DependencyInjection;
 using XafStateless.Module.BusinessObjects;
 using XafStateless.Module.Services;
@@ -76,13 +77,17 @@ public sealed class StateLockAppearanceController : ViewController<DetailView>
 
     /// <remarks>A subject without a workflow is locked as in the initial state of every Published definition for its type
     /// (CARD-2713, as <see cref="StateLockGuard"/>). A user who can read the subject but not its instance sees the link as null,
-    /// so gets those initial locks; the guard judges the persisted link.</remarks>
+    /// so gets those initial locks; the guard judges the persisted link. One who can read the instance but not its definition
+    /// sees that reference as null (DevExpress 26.2, CARD-3654): its id then comes from the instance's row.</remarks>
     internal static (IReadOnlyList<string> Lockable, IReadOnlyList<string> Locked) Locks(DefinitionStore store, IObjectSpace os, object? current)
     {
+        // A subject of an additional object space (a second DbContext): its workflow rows are read there.
+        if (current is IObjectSpaceLink { ObjectSpace: EFCoreObjectSpace { IsDisposed: false } own }) os = own;
         switch (current)
         {
-            case IWorkflowSubject { Workflow: { Definition: { } d } instance }:
-                var states = store.Get(os, d.ID).States;
+            case IWorkflowSubject { Workflow: { } instance }:
+                if ((instance.Definition?.ID ?? store.DefinitionOf(os, instance.ID)) is not { } definition) return ([], []);
+                var states = store.Get(os, definition).States;
                 return (states.SelectMany(s => s.LockedMembers).Distinct().ToList(),
                         states.FirstOrDefault(s => s.Key == instance.StateKey)?.LockedMembers ?? []);
             case IWorkflowSubject { Workflow: null } subject:
