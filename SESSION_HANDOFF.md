@@ -1,4 +1,22 @@
-# Session handoff — 2026-12-20
+# Session handoff — 2026-12-23
+
+- **Notification texts (CARD-3673, `8b02192`):** `ReadJudge` lets the database judge a permission's criteria. Module 454/454 on
+  that code. Of the five fixes made after the blind round, two have no test of their own (record equality in the cache, EF
+  members that are not public), and none were reviewed again. BPGDemo is asked to run its two red tests on the package.
+- **Locked editors (CARD-3654, `37077ae`)** look locked without a read right on the definition. After it only the 74 permission
+  and lock tests ran, not the whole suite.
+- **Test databases (CARD-2767, `8d6d295`)** are created one at a time (error 1807 on `model`). Still run the Module suite as one
+  process: two at once overload LocalDB.
+- **AllMembers (CARD-3682, `295df43`):** docs only.
+- **Local package 0.7.0-dx262b** in `C:\Projects\dx262-feed`, from `37077ae`. Not on the private feed, and not the release
+  candidate: CARD-3681 is missing.
+- **Next: CARD-3681** (Start and Fire judge Write criteria wrongly). Not started; the plan and its review are in
+  `docs/plans/2026-12-23-card-3681-write-check.md`. The board blocks it until CARD-3673 is finished. Then pack the next suffix and
+  send version and folder to the BPG session, which runs its gate.
+- **Release (CARD-3655)** waits for BPG's gate and Martin's go.
+- The test database `XafStatelessE2E3653` is still on LocalDB.
+
+# Previous session — 2026-12-20
 
 ## Scenarios (CARD-3657) and Start workflow (CARD-3658)
 
