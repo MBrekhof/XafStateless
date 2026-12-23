@@ -1,18 +1,17 @@
 # Session handoff — 2026-12-23
 
-- **Notification texts (CARD-3673, `8b02192`):** `ReadJudge` lets the database judge a permission's criteria. Module 454/454 on
-  that code. Of the five fixes made after the blind round, two have no test of their own (record equality in the cache, EF
-  members that are not public), and none were reviewed again. BPGDemo is asked to run its two red tests on the package.
+- **Permission checks (CARD-3673 `8b02192`, CARD-3681 `4644917`):** `PermissionJudge` lets the database judge a permission's
+  criteria, for what a mail may show and for the write check of Start, Fire, Available and the Start button. A host's own check
+  is still asked. Module 529/529, Engine 59/59 on `4644917`. The fixes made after each blind round were not reviewed again; the
+  Start button on the screen has no browser test, only its rule (`SubjectWorkflowController.MayStart`).
 - **Locked editors (CARD-3654, `37077ae`)** look locked without a read right on the definition. After it only the 74 permission
   and lock tests ran, not the whole suite.
 - **Test databases (CARD-2767, `8d6d295`)** are created one at a time (error 1807 on `model`). Still run the Module suite as one
   process: two at once overload LocalDB.
 - **AllMembers (CARD-3682, `295df43`):** docs only.
-- **Local package 0.7.0-dx262b** in `C:\Projects\dx262-feed`, from `37077ae`. Not on the private feed, and not the release
-  candidate: CARD-3681 is missing.
-- **Next: CARD-3681** (Start and Fire judge Write criteria wrongly). Not started; the plan and its review are in
-  `docs/plans/2026-12-23-card-3681-write-check.md`. The board blocks it until CARD-3673 is finished. Then pack the next suffix and
-  send version and folder to the BPG session, which runs its gate.
+- **Local package 0.7.0-dx262c** in `C:\Projects\dx262-feed`, from `4644917`: the release candidate. Not on the private feed.
+  The "New session" (BPGDemo) is asked to rerun its suite, commit that version and give BPG the SHA; BPG then runs its gate.
+  BPGDemo confirmed CARD-3673 on 0.7.0-dx262b (72 of 72).
 - **Release (CARD-3655)** waits for BPG's gate and Martin's go.
 - The test database `XafStatelessE2E3653` is still on LocalDB.
 
