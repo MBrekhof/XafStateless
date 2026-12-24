@@ -1,27 +1,31 @@
 # Session handoff — 2026-12-24
 
-## Built, not released: a background step and Send email (CARD-3680)
+## 0.8.0 published: a background step and Send email (CARD-3680)
+
+**0.8.0 is on the private feed** (Engine, Module, Blazor; Martin's go 2026-12-24), release commit `63b62ac`, DevExpress
+`[26.2.3,26.3)`. A scratch restore from the feed resolves it. No host has tested it yet. A host that takes it must run its schema
+update, also when it uses none of the new effects: `docs/integrating.md` steps 1 and 12.
 
 Design approved by Martin on 2026-12-24 (every question: the proposal, a): `docs/plans/2026-12-23-card-3680-background-step-and-email-design.md`.
 Background: `docs/plans/2026-12-23-n8n-comparison.md`. Agreed order: background step with Send email, history per record,
 automatic starts. Importing files goes in a package of its own, not in this repository.
 
-- **Part 1, the background step, is built** (not released): state kind Background, effect Start job, `IWorkflowJob`,
+- **Part 1, the background step**: state kind Background, effect Start job, `IWorkflowJob`,
   `WorkflowJobRunner`, the Background work list with Try again. For hosts: `docs/integrating.md` step 12. Schema: table
   `WorkflowJobRuns` and nullable `WorkflowInstances.JobRunId`; a database of an earlier build updated and kept its instances.
 - Tests on the final code: Engine 74, Module 604, all passed; browser 11 of 11 on a freshly seeded database (`BackgroundWorkTests`, `CanvasTests`,
   `DefinitionPartTests`, `DesignerJourneyTests`). The rest of the browser suite was not run.
 - Also fixed: on the canvas the validation ran one edit behind after connecting or adding a step, so Publish could stay disabled.
 - Review: Gemini on the design and on the code of both parts (`docs/reviews/2026-12-23-CARD-3680/`); the fixes were not reviewed again.
-- **Part 2, Send email, is built**: `IWorkflowMail` (host), `WorkflowMailJob`, one row and one mail per recipient, each user with
+- **Part 2, Send email**: `IWorkflowMail` (host), `WorkflowMailJob`, one row and one mail per recipient, each user with
   their own permissions, outside addresses only with fields the host released, the row state Skipped. Two nullable columns on
   the effects table. The demo writes its mails to the log. Not tried: OAuth sign-in and multi-tenancy.
-- **Fixed, also in released versions since the snapshot (CARD-2788)**: in a host with XAF security, `WorkflowNotifications.Render`
+- **Fixed; 0.7.0 and earlier have it since the snapshot (CARD-2788)**: in a host with XAF security, `WorkflowNotifications.Render`
   with `security: null` masked everything, because the non-secured spaces there are SecuredEFCoreObjectSpaces with the security
   switched off. `PermissionJudge.IsSecured` now asks for the switch, also in `WorkflowCommand.SpaceFor`, which took such a space for
   a user's.
 - The Background work list shows the newest first (`Model.DesignedDiffs.xafml` of the Blazor project).
-- Next: history per record, then automatic starts.
+- Next: history per record (CARD-3691), then automatic starts (CARD-3692). Both start with open questions for Martin.
 - Browser runs used `XafStatelessE2E3680` and `XafStatelessE2E3680b`; `XafStatelessE2E3653` is upgraded to the new schema. All three are
   still on LocalDB.
 
