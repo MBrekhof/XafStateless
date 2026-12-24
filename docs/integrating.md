@@ -22,7 +22,7 @@ host's `nuget.config` with a token that can read packages). Versions from 0.7.0 
 6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
 
 **Schema.** The package ships no migration. The workflow tables come from XAF's schema update, so after adding the
-package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table; the version after it adds the table `WorkflowJobRuns` and the nullable columns `JobRunId` on the instances and `MailSubject` and `Address` on the effects) run the
+package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table; 0.8.0 adds the table `WorkflowJobRuns` and the nullable columns `JobRunId` on the instances and `MailSubject` and `Address` on the effects) run the
 host once with its database update switch (XAF's
 `--updateDatabase` switch); outside a debugger a schema mismatch otherwise stops the app at startup.
 
