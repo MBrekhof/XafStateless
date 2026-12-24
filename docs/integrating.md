@@ -21,8 +21,8 @@ host's `nuget.config` with a token that can read packages). Versions from 0.7.0 
 26.2 itself asks for EF Core 10.0.16 and Roslyn 5.6.0, and EF Core's SQL Server provider for Microsoft.Data.SqlClient
 6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
 
-**Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
-package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table; the version after it adds the table `WorkflowJobRuns` and the nullable column `JobRunId` on the instances) run the
+**Schema.** The package ships no migration. The workflow tables come from XAF's schema update, so after adding the
+package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table; the version after it adds the table `WorkflowJobRuns` and the nullable columns `JobRunId` on the instances and `MailSubject` and `Address` on the effects) run the
 host once with its database update switch (XAF's
 `--updateDatabase` switch); outside a debugger a schema mismatch otherwise stops the app at startup.
 
@@ -642,7 +642,7 @@ screen (XSM-033). The demo's `StartRequestsScreen` (`XafStateless.Demo.Module/Bu
    (`TargetWindow.Current`): a new tab is skipped when the subject is already open in another tab, and that stale tab
    would show it without its workflow.
 
-## 12. Background work (Start job effects)
+## 12. Background work (Start job and Send email effects)
 
 A **Start job** effect starts work of the host **after** the state is saved: an import, a call to another system, anything
 that takes minutes or can fail for outside reasons. (A Run action, step 10, runs inside the save.) What the workflow does
@@ -655,7 +655,11 @@ A Background state has exactly one Start job, one exit for each outcome of that 
 Its exits have no criteria and no role: put a Decision state after it for a condition. On the canvas a new exit is named after
 the first outcome that has none yet. A loop back to the job needs a Wait, a Task or a Manual state in it.
 
-Skip this step when no workflow uses Start job. To use it, the host needs three things.
+A **Send email** effect sends a mail after the save, as background work too, but no workflow ever waits for a mail.
+
+**Every host needs item 3**, the table and its columns, also when no workflow uses Start job or Send email: without them no
+definition can be read. The rest of this step is only for hosts that use them. Start job needs items 1 and 2, Send email needs
+item 2 and an `IWorkflowMail` (below).
 
 **1. A job**, registered like an action (demo: `Services/ImportPricesJob.cs`):
 
@@ -709,7 +713,58 @@ under the optimistic lock. Without a loop nothing runs, and a workflow in a Back
 state refuses the workflow (its task has no user, a validation rule), only that step is tried again, every minute, with a
 warning in the log.
 
-**3. The DbSet** `WorkflowJobRuns` (step 3) and the schema update.
+**3. The DbSet** `WorkflowJobRuns` (step 3) and the schema update: that table, `JobRunId` on the instances, and `MailSubject` and
+`Address` on the effects (all three nullable).
+
+### Send email
+
+The host says how a mail is sent and what an address is; the module takes no mail package (demo: `Services/LogWorkflowMail.cs`,
+which writes to the log):
+
+```csharp
+public sealed class SmtpWorkflowMail(ISomeMailClient client) : IWorkflowMail
+{
+    public string? AddressOf(ISecurityUser user) => (user as ApplicationUser)?.Email;   // null: this user has no address
+
+    public Task SendAsync(WorkflowMailMessage mail, CancellationToken cancellation) =>   // To, Subject, Text (plain), RunId
+        client.SendAsync(mail.To, mail.Subject, mail.Text, cancellation);
+
+    // Only for mail to addresses outside the application; the default, null, allows none.
+    public IReadOnlyCollection<string>? OutsideFields(Type subjectType) =>
+        subjectType == typeof(PurchaseRequest) ? ["SupplierEmail", "Title"] : null;
+}
+
+services.AddSingleton<IWorkflowMail, SmtpWorkflowMail>();
+```
+
+Without it a definition with Send email cannot be published. The designer picks the Target and fills Mail Subject and Value (the
+text), both with `{Member}` placeholders, which take the values of the moment the state was entered (for a
+user, a calculated member is read when the mail is sent, as in step 9):
+
+| Target | Who gets it |
+|---|---|
+| `@requester`, `@Buyer`, a role | users of the application; a role gives one mail per active user |
+| `[SupplierEmail]` | the address in that text field of the record |
+| Fixed address | the address typed in the effect |
+
+**Users** get what they may read. Just before sending, the module signs the user in on a scope of its own (`SignInManager`, no
+request needed) and renders subject and text as `WorkflowNotifications.Render` does (step 9): `*******` for a value they may not
+read. A user who is no longer active, no longer has the role or may not read the record gets nothing; the row becomes `Skipped`.
+A role's users are found through `PermissionPolicyRole.Users`.
+
+**An outside address** has no permissions to check, so `OutsideFields` releases what may leave, per class: every placeholder and
+the address field itself. A path counts exactly as written, and must be a stored value: no calculated member, no reference (release
+`Supplier.Name`, not `Supplier`). An empty list allows fixed text to a fixed address. It is checked at publish and again before
+sending. It guards against mistakes, not against a designer who copies a value into a released field with Set field. An address in a
+field or a fixed address counts as outside, also when it is a colleague's.
+
+A mail gets 2 minutes and five attempts, 1, 5, 30 and 120 minutes apart. An address that is missing or not exactly one address,
+an empty role or member, and a withdrawn field fail at once, with the reason in the list. The list names the field, not the address
+in it, and never shows the text of an exception; a fixed address is shown. When the server took a mail but its answer was lost, the
+mail goes out twice; `RunId` is the same both times.
+
+Tried with password sign-in and with Windows sign-in. **Not tried**: OAuth (Entra ID and the like) and multi-tenancy. DevExpress
+wants the tenant passed to such a scope (docs 404929), which the module does not do.
 
 **Who sees it.** `GrantDesigner` gives Read on the Background work list; participants get nothing. **Try again**, on failed work
 no workflow waited for, needs Write on `WorkflowJobRun`, which only administrators have until the host grants it. The rows are

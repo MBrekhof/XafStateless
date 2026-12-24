@@ -37,7 +37,7 @@ public class SnapshotWalkTests(TestDb db) : IClassFixture<TestDb>
         using var space = provider.CreateObjectSpace();
         var type = space.TypesInfo.FindTypeInfo(typeof(OtherSubject));
         Assert.True(space.TypesInfo.FindTypeInfo(typeof(Contact)).IsPersistent);   // the walk only judges persistent records
-        var json = WorkflowNotifications.Snapshot(space, type, space.GetObjectByKey<OtherSubject>(subjectId), "{Name} {Contact} {Desk} {Bare} {Node} {Desk.Code}");
+        var json = WorkflowNotifications.Snapshot(space, type, space.GetObjectByKey<OtherSubject>(subjectId), true, "{Name} {Contact} {Desk} {Bare} {Node} {Desk.Code}");
         var entries = JsonSerializer.Deserialize<Dictionary<string, WorkflowNotifications.Entry>>(json)!;
 
         Assert.True(entries["Contact"].Live);   // FullName's getter reads First and Last, which no check names
@@ -56,7 +56,7 @@ public class SnapshotWalkTests(TestDb db) : IClassFixture<TestDb>
         try
         {
             bareType.DefaultMember = null;
-            var none = JsonSerializer.Deserialize<Dictionary<string, WorkflowNotifications.Entry>>(WorkflowNotifications.Snapshot(space, type, subject, "{Bare}"))!;
+            var none = JsonSerializer.Deserialize<Dictionary<string, WorkflowNotifications.Entry>>(WorkflowNotifications.Snapshot(space, type, subject, true, "{Bare}"))!;
             Assert.True(none["Bare"].Live);
             Assert.Equal(subject.Bare!.ToString(), WorkflowNotifications.Fill(space, type, subject, "{Bare}"));
         }
@@ -86,13 +86,18 @@ public class SnapshotWalkTests(TestDb db) : IClassFixture<TestDb>
         (s.Name, s.Ticket, s.Desk) = ("S", ticket, desk);
         var type = os.TypesInfo.FindTypeInfo(typeof(OtherSubject));
         Dictionary<string, WorkflowNotifications.Entry> Snap(string template) =>
-            JsonSerializer.Deserialize<Dictionary<string, WorkflowNotifications.Entry>>(WorkflowNotifications.Snapshot(os, type, s, template))!;
+            JsonSerializer.Deserialize<Dictionary<string, WorkflowNotifications.Entry>>(WorkflowNotifications.Snapshot(os, type, s, true, template))!;
         var entries = Snap("{Ticket.Number} {TicketId} {Desk.Code}");
         Assert.True(entries["Ticket.Number"].Live);
         Assert.Equal(("", 0), (entries["Ticket.Number"].Text, entries["Ticket.Number"].Reads.Count));   // nothing unmasked stored
         Assert.True(entries["TicketId"].Live);   // the subject's foreign key holds the temporary value too
         Assert.False(entries["Desk.Code"].Live);
         Assert.Equal(desk.ID.ToString(), entries["Desk.Code"].Reads[^1].Key);
+        // For a mail to an outside address nobody is judged: a text is the text of this moment, only a temporary number has to wait.
+        var outside = JsonSerializer.Deserialize<Dictionary<string, WorkflowNotifications.Entry>>(
+            WorkflowNotifications.Snapshot(os, type, s, false, "{Ticket.Number} {TicketId} {Ticket.ID}"))!;
+        Assert.Equal(("T-1", false), (outside["Ticket.Number"].Text, outside["Ticket.Number"].Live));
+        Assert.Equal([("", true), ("", true)], new[] { outside["TicketId"], outside["Ticket.ID"] }.Select(e => (e.Text, e.Live)));
 
         os.CommitChanges();   // the key is final now: judged, by that key
         var saved = Snap("{Ticket.Number} {TicketId}");

@@ -48,14 +48,14 @@ public static class WorkflowCommand
     /// it knows the type by itself, else the first additional object space of the composite (an entry screen's non-persistent
     /// space, populated by the host) that knows it. Never CanInstantiate: on a composite it answers through the additional spaces
     /// and would hand back the composite. With <paramref name="securityConfigured"/> the result must be an
-    /// <see cref="ISecuredObjectSpace"/>; a plain space is accepted only in an application without security.</summary>
+    /// <see cref="ISecuredObjectSpace"/> with its security on; any other is accepted only in an application without security.</summary>
     internal static IObjectSpace SpaceFor(IObjectSpace os, Type subjectType, bool securityConfigured)
     {
         var space = os is CompositeObjectSpace c && !c.IsKnownType(subjectType, false)
             ? c.AdditionalObjectSpaces.FirstOrDefault(a => a.IsKnownType(subjectType))
               ?? throw new InvalidOperationException($"No object space holds {subjectType.Name}: the host must populate the additional object spaces of non-persistent object spaces (integrating.md step 11).")
             : os;
-        if (securityConfigured && space is not ISecuredObjectSpace)
+        if (securityConfigured && !PermissionJudge.IsSecured(space))
             throw new InvalidOperationException($"The object space for {subjectType.Name} is not secured; a workflow command needs the user's secured object space.");
         return space;
     }

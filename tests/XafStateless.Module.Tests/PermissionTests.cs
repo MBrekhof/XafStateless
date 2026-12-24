@@ -272,6 +272,29 @@ public class PermissionTests : IClassFixture<TestDb>
         Assert.Equal("draft", check.GetObjectByKey<PurchaseRequest>(pr.ID).Workflow!.StateKey);
     }
 
+    /// <summary>What INonSecuredObjectSpaceFactory gives in a host with XAF security is an ISecuredObjectSpace that checks nothing: no
+    /// user's space for a screen, and a plain space for a caller without a strategy.</summary>
+    [Fact] public void The_non_secured_space_of_a_secured_host_counts_as_not_secured()
+    {
+        var name = PublishPurchaseRequest();
+        using var provider = LogOn(Reader, out var security);
+        using var plain = ((INonsecuredObjectSpaceProvider)provider).CreateNonsecuredObjectSpace();
+        Assert.IsAssignableFrom<ISecuredObjectSpace>(plain);
+        Assert.Contains("not secured", Assert.Throws<InvalidOperationException>(() => WorkflowCommand.SpaceFor(plain, typeof(PurchaseRequest), securityConfigured: true)).Message);
+        using var screen = new NonPersistentObjectSpace(XafTypesInfo.Instance);
+        screen.AdditionalObjectSpaces.Add(plain);
+        Assert.Throws<InvalidOperationException>(() => WorkflowCommand.SpaceFor(screen, typeof(PurchaseRequest), securityConfigured: true));
+
+        var pr = plain.CreateObject<PurchaseRequest>();
+        (pr.Title, pr.Amount) = ("Lamp", 20);
+        plain.CommitChanges();
+        // With the reader's strategy the reader's permissions still decide; a secured space without a strategy is still refused.
+        Assert.Contains("requires write access", rt.Start(Caller(plain, security, Reader), typeof(PurchaseRequest), pr.ID, name).Message);
+        using var secured = provider.CreateObjectSpace();
+        Assert.Contains("requires write access", rt.Start(Caller(secured, null!, Reader), typeof(PurchaseRequest), pr.ID, name).Message);
+        Ok(rt.Start(Caller(plain, null!, "host"), typeof(PurchaseRequest), pr.ID, name));
+    }
+
     [Fact] public void Approver_cannot_edit_task_role()
     {
         using var provider = LogOn(Approver, out var security);

@@ -15,7 +15,7 @@ public interface IDefinitionValidationListener
 }
 
 /// <summary>The definition lifecycle: new draft, validate, publish, dry run. DefinitionGuard enforces immutability underneath.</summary>
-public sealed class DefinitionService(DefinitionStore store, WorkflowActionCatalog? actions = null, WorkflowJobCatalog? jobs = null)
+public sealed class DefinitionService(DefinitionStore store, WorkflowActionCatalog? actions = null, WorkflowJobCatalog? jobs = null, IWorkflowMail? mail = null)
 {
     readonly WorkflowActionCatalog catalog = actions ?? WorkflowActionCatalog.Empty;
 
@@ -51,6 +51,7 @@ public sealed class DefinitionService(DefinitionStore store, WorkflowActionCatal
             {
                 var effect = os.CreateObject<WorkflowEffect>();
                 (effect.Order, effect.Kind, effect.Target, effect.Value) = (e.Order, e.Kind, e.Target, e.Value);
+                (effect.MailSubject, effect.Address) = (e.MailSubject, e.Address);
                 state.Effects.Add(effect);
             }
             draft.States.Add(state);
@@ -91,7 +92,7 @@ public sealed class DefinitionService(DefinitionStore store, WorkflowActionCatal
             var message = $"target type '{d.TargetTypeName}' is not a workflow subject";
             return new(false, [message], [new Finding(message)]);
         }
-        var findings = WorkflowValidator.Check(DefinitionMapper.ToDef(d, os), new XafWorkflowEnvironment(roleNames, target, catalog.Names, jobs));
+        var findings = WorkflowValidator.Check(DefinitionMapper.ToDef(d, os), new XafWorkflowEnvironment(roleNames, target, catalog.Names, jobs, mail));
         return new(findings.Count == 0, findings.Select(f => f.Message).ToArray(), findings);
     }
 

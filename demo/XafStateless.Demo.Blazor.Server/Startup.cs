@@ -31,6 +31,7 @@ public class Startup {
         services.AddXafStateless();
         services.AddSingleton<XafStateless.Module.Services.IWorkflowAction, LogWorkflowAction>();   // the "log" Run action (XSM-032)
         services.AddSingleton<XafStateless.Module.Services.IWorkflowJob, ImportPricesJob>();   // the "import-prices" Start job (CARD-3680)
+        services.AddSingleton<XafStateless.Module.Services.IWorkflowMail, LogWorkflowMail>();   // Send email writes to the log (CARD-3680)
         services.AddHostedService<WorkflowTimerService>();
         services.AddHostedService<WorkflowJobService>();
         services.AddHostedService<LogNotificationDispatcher>();

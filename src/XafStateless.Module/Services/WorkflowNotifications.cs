@@ -6,6 +6,7 @@ using DevExpress.ExpressApp.DC;
 using DevExpress.ExpressApp.EFCore;
 using DevExpress.ExpressApp.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using XafStateless.Module.BusinessObjects;
 
 namespace XafStateless.Module.Services;
@@ -48,29 +49,39 @@ public static class WorkflowNotifications
         // A secured space comes with its strategy, a strategy with its secured space: one without the other judges nothing
         // (the snapshot is unmasked; a non-secured space shows what the strategy denies). A composite, non-persistent or
         // disposed space: not one this can read the snapshot or judge records in.
-        if (space is not EFCoreObjectSpace { IsDisposed: false, DbContext: { } ctx } || (security != null) != (space is ISecuredObjectSpace))
+        if (space is not EFCoreObjectSpace { IsDisposed: false, DbContext: { } ctx } || (security != null) != PermissionJudge.IsSecured(space))
             return AllMasked();
         if (!TryReadSnapshot(ctx, note, out var snapshot)) return AllMasked();
-        var judge = security == null ? null : new PermissionJudge((EFCoreObjectSpace)space, security);
+        return space.TypesInfo.FindTypeInfo(note.Instance?.SubjectType ?? "") is { } type
+            ? Render(note.Body, type, note.Instance!.SubjectId, snapshot, space, security) : AllMasked();
+    }
 
-        var loaded = new Dictionary<(Type, object), object?>();
-        var (typeName, key) = note.Instance is { } i ? (i.SubjectType, i.SubjectId) : ("", Guid.Empty);
-        var type = space.TypesInfo.FindTypeInfo(typeName);
-        var subject = type is { IsPersistent: true, KeyMembers: [{ MemberType: var kt }] } && kt == typeof(Guid) && Holds(space, type.Type)
-            ? Load(space, type, key, loaded) : null;
-        if (subject == null) return AllMasked();
+    /// <summary>The record by key as <paramref name="space"/> shows it; null when it is gone, or hidden from the space's user.</summary>
+    internal static object? Subject(IObjectSpace space, ITypeInfo type, Guid key, Dictionary<(Type, object), object?>? loaded = null) =>
+        type is { IsPersistent: true, KeyMembers: [{ MemberType: var kt }] } && kt == typeof(Guid) && Holds(space, type.Type) ? Load(space, type, key, loaded ?? []) : null;
 
-        return placeholders.Replace(note.Body, m =>
+    /// <summary><paramref name="template"/> about the record <paramref name="key"/>, by the rules of the public overload: a notification's
+    /// body, a mail's subject or its text. <paramref name="loaded"/>: the records <paramref name="space"/> has shown already.</summary>
+    internal static string Render(string template, ITypeInfo type, Guid key, Dictionary<string, Entry>? snapshot, IObjectSpace space, IRequestSecurityStrategy? security,
+        Dictionary<(Type, object), object?>? loaded = null)
+    {
+        var placeholders = XafWorkflowEnvironment.Placeholder();
+        if (space is not EFCoreObjectSpace ef || (security != null) != PermissionJudge.IsSecured(space)) return placeholders.Replace(template, Masked);
+        var judge = security == null ? null : new PermissionJudge(ef, security);
+        loaded ??= [];
+        if (Subject(space, type, key, loaded) is not { } subject) return placeholders.Replace(template, Masked);
+
+        return placeholders.Replace(template, m =>
         {
             var name = m.Groups[1].Value;
             // A path a workflow may not read (CARD-2909): empty, also for a row snapshotted before the rule.
-            if (type!.FindMember(name) is { } path && WorkflowMembers.FirstUnreadable(type, path) != null) return "";
+            if (type.FindMember(name) is { } path && WorkflowMembers.FirstUnreadable(type, path) != null) return "";
             if (snapshot != null)
             {
                 if (!snapshot.TryGetValue(name, out var e)) return Masked;
                 if (!e.Live) return judge == null || e.Reads.All(r => MayRead(space, judge, r, loaded)) ? e.Text : Masked;
             }
-            var (text, reads, _) = Walk(space.TypesInfo, type!, subject, name);   // a 0.4.x row, or a Live placeholder: now
+            var (text, reads, _) = Walk(space.TypesInfo, type, subject, name);   // a 0.4.x row, or a Live placeholder: now
             return judge == null || reads.All(r => judge.MayRead(r.Owner, r.Member)
                     && (Stored(space.TypesInfo, r.Owner, r.Member) ? !PermissionJudge.Blanked(r.Owner, r.Member) : judge.ShowsOnlyReadable(r.Owner)))
                 ? text : Masked;
@@ -81,18 +92,25 @@ public static class WorkflowNotifications
     internal static string Fill(IObjectSpace os, ITypeInfo type, object subject, string template) =>
         XafWorkflowEnvironment.Placeholder().Replace(template, m => Walk(os.TypesInfo, type, subject, m.Groups[1].Value).Text);
 
-    /// <summary>The snapshot of <paramref name="template"/>'s placeholders on <paramref name="subject"/>, read in the command's
-    /// (non-secured) space <paramref name="os"/>: each text and the records it read, by runtime type and invariant key.</summary>
-    internal static string Snapshot(IObjectSpace os, ITypeInfo type, object subject, string template)
+    /// <summary>The snapshot of the placeholders of <paramref name="templates"/> on <paramref name="subject"/>, read in the command's
+    /// (non-secured) space <paramref name="os"/>: each text and the records it read, by runtime type and invariant key. With
+    /// <paramref name="judged"/> false only the texts: for a mail that nobody's permissions apply to.</summary>
+    internal static string Snapshot(IObjectSpace os, ITypeInfo type, object subject, bool judged, params string?[] templates)
     {
         var entries = new Dictionary<string, Entry>();
-        foreach (var name in XafWorkflowEnvironment.Placeholder().Matches(template).Select(m => m.Groups[1].Value).Distinct())
+        foreach (var name in XafWorkflowEnvironment.Placeholders(templates))
         {
-            var (text, reads, judged) = Walk(os.TypesInfo, type, subject, name);
+            var (text, reads, judgeable) = Walk(os.TypesInfo, type, subject, name);
+            if (!judged)
+            {
+                // A number the store has yet to generate is no text yet: read when the mail is sent.
+                entries[name] = reads.Any(r => TemporaryValue(os, r.Owner, r.Member)) ? new("", [], Live: true) : new(text, []);
+                continue;
+            }
             // A record with a composite key cannot be found again by one key, nor one whose key the store has yet to generate
             // (created in this command, IDENTITY: CARD-2809): judged at render time instead.
-            judged = judged && reads.All(r => os.TypesInfo.FindTypeInfo(r.Owner.GetType()).KeyMembers.Count == 1 && !Temporary(os, r.Owner, r.Member));
-            entries[name] = judged
+            judgeable = judgeable && reads.All(r => os.TypesInfo.FindTypeInfo(r.Owner.GetType()).KeyMembers.Count == 1 && !Temporary(os, r.Owner, r.Member));
+            entries[name] = judgeable
                 ? new(text, reads.Select(r => new Read(os.TypesInfo.FindTypeInfo(r.Owner.GetType()).FullName,
                     Convert.ToString(os.GetKeyValue(r.Owner), CultureInfo.InvariantCulture) ?? "", r.Member)).ToList())
                 : new("", [], Live: true);
@@ -104,10 +122,15 @@ public static class WorkflowNotifications
     /// on save: the key written now would not find it afterwards), or when the member read holds a temporary value (a foreign
     /// key to such a record: the text would be wrong). False outside an EF Core space or for a type its model does not map.</summary>
     static bool Temporary(IObjectSpace os, object record, string? member) =>
-        os is EFCoreObjectSpace { DbContext: { } ctx } && ctx.Model.FindRuntimeEntityType(record.GetType()) != null   // proxies too
-        && ctx.Entry(record) is var e
-        && ((e.State == EntityState.Added && e.Metadata.FindPrimaryKey()?.Properties.Any(p => e.Property(p).IsTemporary) == true)
-            || (member != null && e.Metadata.FindProperty(member) is { } m && e.Property(m).IsTemporary));
+        Tracked(os, record) is { State: EntityState.Added } e && e.Metadata.FindPrimaryKey()?.Properties.Any(p => e.Property(p).IsTemporary) == true
+        || TemporaryValue(os, record, member);
+
+    /// <summary>The second half of <see cref="Temporary"/>: the text itself would be wrong.</summary>
+    static bool TemporaryValue(IObjectSpace os, object record, string? member) =>
+        member != null && Tracked(os, record) is { } e && e.Metadata.FindProperty(member) is { } m && e.Property(m).IsTemporary;
+
+    static EntityEntry? Tracked(IObjectSpace os, object record) =>
+        os is EFCoreObjectSpace { DbContext: { } ctx } && ctx.Model.FindRuntimeEntityType(record.GetType()) != null ? ctx.Entry(record) : null;   // proxies too
 
     /// <summary>True when the host's model has the snapshot column (it called <c>ConfigureXafStateless</c>).</summary>
     internal static bool HasSnapshot(DbContext ctx) =>
@@ -170,19 +193,27 @@ public static class WorkflowNotifications
         var rows = RawSql.Rows<WorkflowNotification>(ctx, nameof(WorkflowNotification.ID), [note.ID], SnapshotColumn);
         if (rows.Count == 0) return false;
         if (rows[0][0] is not string json) return true;
+        return (snapshot = Parse(json)) != null;
+    }
+
+    /// <summary>What <see cref="Snapshot"/> wrote; null when it cannot be read as such.</summary>
+    internal static Dictionary<string, Entry>? Parse(string json)
+    {
+        Dictionary<string, Entry>? snapshot;
         try { snapshot = JsonSerializer.Deserialize<Dictionary<string, Entry>>(json); }
-        catch (JsonException) { return false; }
+        catch (JsonException) { return null; }
         // System.Text.Json does not enforce the records' non-null parameters.
-        return snapshot != null && snapshot.Values.All(e => e is { Text: not null, Reads: not null } && e.Reads.All(r => r is { Type: not null, Key: not null }));
+        return snapshot?.Values.All(e => e is { Text: not null, Reads: not null } && e.Reads.All(r => r is { Type: not null, Key: not null })) == true ? snapshot : null;
     }
 
     /// <summary>False when the text came from code (a calculated member, a record's ToString), which reads members no check names.</summary>
     static bool Stored(ITypesInfo types, object owner, string? member) =>
         member != null && types.FindTypeInfo(owner.GetType()).FindMember(member) is { IsPersistent: true };
 
-    /// <summary>True when the space, or an open additional object space of it, holds the type.</summary>
+    /// <summary>True when the space, or an open additional object space of it, holds the type. For a secured space only secured ones
+    /// count: another shows records nobody checked for the user.</summary>
     static bool Holds(IObjectSpace space, Type type) => space is EFCoreObjectSpace ef
-        && (ef.IsKnownType(type, false) || ef.AdditionalObjectSpaces.Any(s => !s.IsDisposed && s.IsKnownType(type)));
+        && (ef.IsKnownType(type, false) || ef.AdditionalObjectSpaces.Any(s => !s.IsDisposed && s.IsKnownType(type) && (PermissionJudge.IsSecured(s) || !PermissionJudge.IsSecured(ef))));
 
     static bool MayRead(IObjectSpace space, PermissionJudge judge, Read read, Dictionary<(Type, object), object?> loaded) =>
         space.TypesInfo.FindTypeInfo(read.Type) is { IsPersistent: true, KeyMembers: [var keyMember] } type

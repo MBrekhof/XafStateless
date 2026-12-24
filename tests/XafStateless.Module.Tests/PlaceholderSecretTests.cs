@@ -58,7 +58,7 @@ public class PlaceholderSecretTests(TestDb db) : IClassFixture<TestDb>
 
         var type = os.TypesInfo.FindTypeInfo(typeof(PurchaseRequest));
         Assert.Equal($"[] [] [{user.UserName}]", WorkflowNotifications.Fill(os, type, pr, "[{Buyer.StoredPassword}] [{Buyer.Roles.Count}] [{Buyer.UserName}]"));
-        var json = WorkflowNotifications.Snapshot(os, type, pr, "{Buyer.StoredPassword}");
+        var json = WorkflowNotifications.Snapshot(os, type, pr, true, "{Buyer.StoredPassword}");
         Assert.DoesNotContain(user.StoredPassword, json);
         var entry = Entry(json, "Buyer.StoredPassword");
         Assert.Equal((true, "", 0), (entry.Live, entry.Text, entry.Reads.Count));
@@ -94,10 +94,10 @@ public class PlaceholderSecretTests(TestDb db) : IClassFixture<TestDb>
         os.CommitChanges();
         // XAF does not take a hidden member as the default member (it falls back to the key): {Vault} shows the ID, never the secret
         Assert.Equal($"[{vault.ID}]", WorkflowNotifications.Fill(os, type, s, "[{Vault}]"));
-        Assert.DoesNotContain("vault-789", WorkflowNotifications.Snapshot(os, type, s, "{Vault}"));
+        Assert.DoesNotContain("vault-789", WorkflowNotifications.Snapshot(os, type, s, true, "{Vault}"));
         foreach (var (subject, name) in new[] { (s, "Desk.ApiKey"), (s, "Agent.StoredPassword"), (s, "Agent"), (empty, "Agent.StoredPassword") })
         {
-            var json = WorkflowNotifications.Snapshot(os, type, subject, $"{{{name}}}");
+            var json = WorkflowNotifications.Snapshot(os, type, subject, true, $"{{{name}}}");
             Assert.DoesNotContain("hash-123", json);
             Assert.DoesNotContain("key-456", json);
             Assert.DoesNotContain("vault-789", json);

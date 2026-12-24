@@ -1,6 +1,6 @@
 # Session handoff — 2026-12-24
 
-## In progress: a background step, then Send email (CARD-3680)
+## Built, not released: a background step and Send email (CARD-3680)
 
 Design approved by Martin on 2026-12-24 (every question: the proposal, a): `docs/plans/2026-12-23-card-3680-background-step-and-email-design.md`.
 Background: `docs/plans/2026-12-23-n8n-comparison.md`. Agreed order: background step with Send email, history per record,
@@ -9,14 +9,21 @@ automatic starts. Importing files goes in a package of its own, not in this repo
 - **Part 1, the background step, is built** (not released): state kind Background, effect Start job, `IWorkflowJob`,
   `WorkflowJobRunner`, the Background work list with Try again. For hosts: `docs/integrating.md` step 12. Schema: table
   `WorkflowJobRuns` and nullable `WorkflowInstances.JobRunId`; a database of an earlier build updated and kept its instances.
-- Tests: Engine 67, Module 556, `BackgroundWorkTests` and `CanvasTests` in the browser 6 of 6. The rest of the browser suite did
-  not run.
+- Tests on the final code: Engine 74, Module 604, all passed; browser 11 of 11 on a freshly seeded database (`BackgroundWorkTests`, `CanvasTests`,
+  `DefinitionPartTests`, `DesignerJourneyTests`). The rest of the browser suite was not run.
 - Also fixed: on the canvas the validation ran one edit behind after connecting or adding a step, so Publish could stay disabled.
-- Review: Gemini on the design and on the code (`docs/reviews/2026-12-23-CARD-3680/`); its fixes were not reviewed again.
-- **Next, part 2, Send email.** First prove that a user can be signed in from a background service without an HTTP request
-  (`SignInManager.SignIn`); the design names the fallback. Then `IWorkflowMail`, recipients, masking, outside fields, the state
-  Skipped (append it to `JobRunState`), two columns on the effects table, a mailer for the demo that logs.
-- Browser runs used the database `XafStatelessE2E3680`; `XafStatelessE2E3653` is upgraded to the new schema. Both are still on LocalDB.
+- Review: Gemini on the design and on the code of both parts (`docs/reviews/2026-12-23-CARD-3680/`); the fixes were not reviewed again.
+- **Part 2, Send email, is built**: `IWorkflowMail` (host), `WorkflowMailJob`, one row and one mail per recipient, each user with
+  their own permissions, outside addresses only with fields the host released, the row state Skipped. Two nullable columns on
+  the effects table. The demo writes its mails to the log. Not tried: OAuth sign-in and multi-tenancy.
+- **Fixed, also in released versions since the snapshot (CARD-2788)**: in a host with XAF security, `WorkflowNotifications.Render`
+  with `security: null` masked everything, because the non-secured spaces there are SecuredEFCoreObjectSpaces with the security
+  switched off. `PermissionJudge.IsSecured` now asks for the switch, also in `WorkflowCommand.SpaceFor`, which took such a space for
+  a user's.
+- The Background work list shows the newest first (`Model.DesignedDiffs.xafml` of the Blazor project).
+- Next: history per record, then automatic starts.
+- Browser runs used `XafStatelessE2E3680` and `XafStatelessE2E3680b`; `XafStatelessE2E3653` is upgraded to the new schema. All three are
+  still on LocalDB.
 
 ## Earlier on 2026-12-23
 

@@ -104,6 +104,18 @@ public partial class NotificationRenderTests : IClassFixture<TestDb>
         return provider;
     }
 
+    /// <summary>What INonSecuredObjectSpaceFactory gives in a host with XAF security: a SecuredEFCoreObjectSpace that checks nothing.</summary>
+    [Fact] public void The_non_secured_space_of_a_secured_host_shows_everything_without_a_strategy_and_nothing_with_one()
+    {
+        var id = Notified();
+        using var provider = LogOn("Nothing", out var security);
+        using var os = ((INonsecuredObjectSpaceProvider)provider).CreateNonsecuredObjectSpace();
+        Assert.IsAssignableFrom<ISecuredObjectSpace>(os);
+        var note = os.GetObjectByKey<WorkflowNotification>(id);
+        Assert.StartsWith("T=Desk A=12", WorkflowNotifications.Render(note, os, null));
+        Assert.Equal($"T={M} A={M} B={M} U={M}", WorkflowNotifications.Render(note, os, security));
+    }
+
     /// <summary>A "Desk" request for 12 bought by <paramref name="buyerId"/> (mail-buyer by default, none when <paramref name="noBuyer"/>),
     /// started on a workflow whose initial state notifies with <paramref name="template"/> (@Buyer, or the NoAmount role
     /// without a buyer), then runs <paramref name="after"/>; returns the notification's id.</summary>

@@ -597,7 +597,7 @@ public class WorkflowJobTests : IClassFixture<TestDb>
         var jobs = services.GetRequiredService<WorkflowJobCatalog>();
         var d = DefinitionMapper.ToDraft(os, new($"edit-{Guid.NewGuid():N}", 1, "importing", [Importing(), new("end", "End", StateKind.Final)], []), typeof(PurchaseRequest).FullName!);
         var (from, to) = (d.States.Single(s => s.Key == "importing"), d.States.Single(s => s.Key == "end"));
-        Assert.Equal(["import"], ((IStringLookupSource)from.Effects.Single()).LookupValues(nameof(WorkflowEffect.Target), () => [], () => ["log"], () => jobs.Names));
+        Assert.Equal(["import"], ((IStringLookupSource)from.Effects.Single()).LookupValues(nameof(WorkflowEffect.Target), new HostLookups(() => [], () => ["log"], () => jobs.Names, _ => null)));
         Assert.Equal(["Done", "Rejected", "Failed", "Next"], Enumerable.Range(0, 4).Select(_ => DefinitionEdit.Connect(os, d, from, to, jobs).Trigger));
         Assert.Equal("Next 2", DefinitionEdit.Connect(os, d, from, to).Trigger);
     }

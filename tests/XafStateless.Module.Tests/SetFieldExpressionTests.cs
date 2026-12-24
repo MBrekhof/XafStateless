@@ -111,7 +111,7 @@ public class SetFieldExpressionTests : IClassFixture<TestDb>
         using var os = db.NewObjectSpace();
         var d = DefinitionMapper.ToDraft(os, Flow("lk"), typeof(PurchaseRequest).FullName!);
         var e = d.States.Single(s => s.Key == "submitted").Effects.First();
-        Assert.Equal(["Amount", "Approver", "Buyer", "Ordered", "Revisions", "Title"],
+        Assert.Equal(["Amount", "Approver", "Buyer", "Ordered", "Revisions", "SupplierEmail", "Title"],
             ((IStringLookupSource)e).LookupValues(nameof(WorkflowEffect.Target), () => []).Order());
     }
 

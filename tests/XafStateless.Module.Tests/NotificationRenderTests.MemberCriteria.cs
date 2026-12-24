@@ -331,6 +331,32 @@ public partial class NotificationRenderTests
         Assert.Equal($"N={M} A={M}", WorkflowNotifications.Render(outbox.GetObjectByKey<WorkflowNotification>(note), outer, security));
     }
 
+    /// <summary>A record that only a non-secured additional space holds is not one the user may see: nobody checked it.</summary>
+    [Fact] public void A_non_secured_additional_space_shows_a_user_no_record()
+    {
+        var (name, _) = Reader(_ => { });
+        Guid id;
+        using (var ctx = db.NewSubjectsContext())
+        {
+            var s = ctx.CreateProxy<OtherSubject>();
+            s.Name = "Desk";
+            ctx.OtherSubjects.Add(s);
+            ctx.SaveChanges();
+            id = s.ID;
+        }
+        using var outerProvider = LogOn(name, out var security);
+        using var innerProvider = new SecuredEFCoreObjectSpaceProvider<TestSubjectsDbContext>(security, XafTypesInfo.Instance, db.ConnectionString, (b, cs) => b.UseConnectionString(cs));
+        using var secured = (EFCoreObjectSpace)outerProvider.CreateObjectSpace();
+        using var plain = (EFCoreObjectSpace)((INonsecuredObjectSpaceProvider)outerProvider).CreateNonsecuredObjectSpace();
+        using var inner = ((INonsecuredObjectSpaceProvider)innerProvider).CreateNonsecuredObjectSpace();
+        using var second = ((INonsecuredObjectSpaceProvider)innerProvider).CreateNonsecuredObjectSpace();
+        secured.AdditionalObjectSpaces.Add(inner);
+        plain.AdditionalObjectSpaces.Add(second);
+        var type = secured.TypesInfo.FindTypeInfo(typeof(OtherSubject));
+        Assert.Null(WorkflowNotifications.Subject(secured, type, id));
+        Assert.NotNull(WorkflowNotifications.Subject(plain, type, id));
+    }
+
     /// <summary>Blind round 1 and 2: a permission that names a fixed record (what XAF's criteria editor writes). The reader may
     /// not read that record, so DevExpress compares with null.</summary>
     [Theory]

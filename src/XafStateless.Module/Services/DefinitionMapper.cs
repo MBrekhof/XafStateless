@@ -15,7 +15,8 @@ public static class DefinitionMapper
         static string Req(string? s) => s ?? "";
         return new(Req(d.Name), d.Version, Req(d.InitialStateKey),
             d.States.Where(Live).Select(s => new StateDef(Req(s.Key), Req(s.Caption), s.Kind, Opt(s.TaskRole), s.WaitMinutes,
-                s.Effects.Where(Live).OrderBy(e => e.Order).Select(e => new EffectDef(e.Kind, e.Target, e.Value)).ToList(), Members(s.LockedMembers))).ToList(),
+                s.Effects.Where(Live).OrderBy(e => e.Order).Select(e => new EffectDef(e.Kind, e.Target, e.Value) { MailSubject = Opt(e.MailSubject), Address = Opt(e.Address) }).ToList(),
+                Members(s.LockedMembers))).ToList(),
             d.Transitions.Where(Live).Select(t => new TransitionDef(Req(t.FromKey), Req(t.Trigger), Req(t.ToKey), Opt(t.Criteria), Opt(t.RequiredRole), t.Order)).ToList(),
             d.RuleSets.Where(Live).Select(rs => new RuleSetDef(Req(rs.Key),
                 rs.Params.Where(Live).OrderBy(p => p.Order).Select(p => new RuleParamDef(Req(p.Name), Req(p.Expression))).ToList(),
@@ -37,6 +38,7 @@ public static class DefinitionMapper
             {
                 var effect = os.CreateObject<WorkflowEffect>();
                 (effect.Order, effect.Kind, effect.Target, effect.Value) = (state.Effects.Count, e.Kind, e.Target, e.Value);
+                (effect.MailSubject, effect.Address) = (e.MailSubject, e.Address);
                 state.Effects.Add(effect);
             }
             d.States.Add(state);

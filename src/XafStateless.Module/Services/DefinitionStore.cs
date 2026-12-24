@@ -63,7 +63,8 @@ public sealed class DefinitionStore
             Id, nameof(WorkflowState.Key), nameof(WorkflowState.Caption), nameof(WorkflowState.Kind), nameof(WorkflowState.TaskRole), nameof(WorkflowState.WaitMinutes), nameof(WorkflowState.LockedMembers));
         var stateFk = RawSql.ForeignKey<WorkflowEffect>(ctx, nameof(WorkflowEffect.State));
         var effects = RawSql.Rows<WorkflowEffect>(ctx, stateFk, states.Select(s => (Guid)s[0]!),
-                stateFk, nameof(WorkflowEffect.Order), nameof(WorkflowEffect.Kind), nameof(WorkflowEffect.Target), nameof(WorkflowEffect.Value))
+                stateFk, nameof(WorkflowEffect.Order), nameof(WorkflowEffect.Kind), nameof(WorkflowEffect.Target), nameof(WorkflowEffect.Value),
+                nameof(WorkflowEffect.MailSubject), nameof(WorkflowEffect.Address))
             .ToLookup(e => (Guid)e[0]!);
         var transitions = RawSql.Rows<WorkflowTransition>(ctx, RawSql.ForeignKey<WorkflowTransition>(ctx, nameof(WorkflowTransition.Definition)), [id],
             nameof(WorkflowTransition.FromKey), nameof(WorkflowTransition.Trigger), nameof(WorkflowTransition.ToKey),
@@ -83,7 +84,8 @@ public sealed class DefinitionStore
         var def = new WorkflowDef((string)head[0]!, (int)head[1]!, (string)head[2]!,
             states.Select(s => new StateDef((string)s[1]!, (string)s[2]!, (StateKind)(int)s[3]!, DefinitionMapper.Opt((string?)s[4]), (int?)s[5],
                 effects[(Guid)s[0]!].OrderBy(e => (int)e[1]!)
-                    .Select(e => new EffectDef((EffectKind)(int)e[2]!, (string)e[3]!, (string)e[4]!)).ToList(),
+                    .Select(e => new EffectDef((EffectKind)(int)e[2]!, (string)e[3]!, (string)e[4]!)
+                        { MailSubject = DefinitionMapper.Opt((string?)e[5]), Address = DefinitionMapper.Opt((string?)e[6]) }).ToList(),
                 DefinitionMapper.Members((string?)s[6]))).ToList(),
             transitions.Select(t => new TransitionDef((string)t[0]!, (string)t[1]!, (string)t[2]!,
                 DefinitionMapper.Opt((string?)t[3]), DefinitionMapper.Opt((string?)t[4]), (int)t[5]!)).ToList(),

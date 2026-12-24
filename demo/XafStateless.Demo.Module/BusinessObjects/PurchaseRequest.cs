@@ -20,6 +20,8 @@ public class PurchaseRequest : BaseObject, IWorkflowSubject
     public virtual ApplicationUser? Buyer { get; set; }
     /// <summary>A second user member a workflow fills itself: a Set field <c>=[Buyer]</c> when a state is entered (CARD-2895).</summary>
     public virtual ApplicationUser? Approver { get; set; }
+    /// <summary>An address outside the application: the demo's mail releases it, so a Send email can go to <c>[SupplierEmail]</c> (CARD-3680).</summary>
+    public virtual string? SupplierEmail { get; set; }
     public virtual WorkflowInstance? Workflow { get; set; }
     /// <summary>A calculated member: a Notify placeholder on it is filled when the notification is shown, from what the
     /// viewer's space holds (its getter's reads are invisible to a permission check, so no snapshot; CARD-2788). Kept out of

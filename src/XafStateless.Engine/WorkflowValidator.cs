@@ -67,7 +67,7 @@ public static class WorkflowValidator
             void Conflict(string target)
             {
                 if (env.RoleExists(target))
-                    Add($"a role named '{target}' conflicts with the {(target == EffectDef.Requester ? "requester" : "user member")} recipient");
+                    Add($"a role named '{target}' conflicts with the {(target == EffectDef.Requester ? "requester" : EffectDef.UserMember(target) != null ? "user member" : "address")} recipient");
             }
             if (!reach.Contains(s.Key)) Add($"'{s.Key}' is unreachable");
             if (s.Kind == StateKind.Final) { if (outs.Count > 0) Add($"final state '{s.Key}' has transitions"); }
@@ -119,12 +119,12 @@ public static class WorkflowValidator
             }
             foreach (var e in s.Effects)
             {
-                if (e.Kind == EffectKind.Notify && (e.Target == EffectDef.Requester || EffectDef.UserMember(e.Target) != null))
+                if (e.Kind is EffectKind.Notify or EffectKind.SendEmail && (e.IsOutside || e.Target == EffectDef.Requester || EffectDef.UserMember(e.Target) != null))
                 {
                     Conflict(e.Target);
                     if (EffectDef.UserMember(e.Target) is { } user && env.CheckUserMember(user) is { } notUser) Add($"effect on '{s.Key}': {notUser}");
                 }
-                else if (e.Kind == EffectKind.Notify && !env.RoleExists(e.Target)) Add($"role '{e.Target}' does not exist");
+                else if (e.Kind is EffectKind.Notify or EffectKind.SendEmail && !env.RoleExists(e.Target)) Add($"role '{e.Target}' does not exist");
                 else if (e.Kind == EffectKind.RunRules && def.RuleSet(e.Target) == null)
                     Add($"effect on '{s.Key}': rule set '{e.Target}' does not exist");
                 // The likely mistake is a forgotten Kind: the outcome would show as a button and the real one be ignored.

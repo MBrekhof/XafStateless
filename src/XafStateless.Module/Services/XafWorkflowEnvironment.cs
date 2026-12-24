@@ -10,9 +10,9 @@ using XafStateless.Engine;
 namespace XafStateless.Module.Services;
 
 /// <summary>The validator's view of XAF: role names (from <see cref="WorkflowRoleCatalog"/>), the subject's type info and the
-/// host's action names (from <see cref="WorkflowActionCatalog"/>) and jobs.</summary>
+/// host's action names (from <see cref="WorkflowActionCatalog"/>), jobs and mail.</summary>
 public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNames, ITypeInfo target, IReadOnlyList<string>? actionNames = null,
-    WorkflowJobCatalog? jobs = null) : IWorkflowEnvironment
+    WorkflowJobCatalog? jobs = null, IWorkflowMail? mail = null) : IWorkflowEnvironment
 {
     public bool RoleExists(string role) => roleNames.Contains(role);
 
@@ -43,6 +43,15 @@ public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNam
                 : $"action '{effect.Target}' is not registered in this application";
         if (effect.Kind == EffectKind.StartJob)
             return JobOutcomes(effect.Target) != null ? BadPlaceholder(effect.Value ?? "") : $"job '{effect.Target}' is not registered in this application";
+        if (effect.Kind == EffectKind.SendEmail)
+        {
+            if (mail == null) return $"this application does not send mail (no {nameof(IWorkflowMail)} is registered)";
+            if (string.IsNullOrWhiteSpace(effect.MailSubject) || string.IsNullOrWhiteSpace(effect.Value)) return "an e-mail needs a subject and a text";
+            if ((BadPlaceholder(effect.MailSubject) ?? BadPlaceholder(effect.Value)) is { } bad) return bad;
+            if (!effect.IsOutside) return null;
+            return WorkflowMailJob.OutsideProblem(target, effect, mail.OutsideFields(target.Type))
+                   ?? (effect.Target != EffectDef.FixedAddress || WorkflowMailJob.IsAddress(effect.Address?.Trim() ?? "") ? null : "the fixed address must be exactly one e-mail address");
+        }
         if (effect.Value is null)   // a nulled column; the record's type says non-null, the database does not
             return effect.Kind == EffectKind.SetField ? $"'{effect.Target}' needs a value" : "a notification needs a text";
         switch (effect.Kind)
@@ -145,7 +154,7 @@ public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNam
     /// null when all are fine.</summary>
     string? BadPlaceholder(string template)
     {
-        foreach (var name in Placeholder().Matches(template).Select(m => m.Groups[1].Value))
+        foreach (var name in Placeholders(template))
         {
             if (target.FindMember(name) is not { } member) return $"placeholder '{{{name}}}' is not a member of {target.Name}";
             if (WorkflowMembers.FirstUnreadable(target, member) is { } hop)
@@ -194,6 +203,11 @@ public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNam
         if (t == typeof(DateTime)) return DateTime.Parse(value, c, DateTimeStyles.RoundtripKind);
         return Convert.ChangeType(value, t, c);
     }
+
+    /// <summary>The names of <paramref name="template"/>'s placeholders, each once.</summary>
+    /// <summary>Each template on its own: a brace in one and a brace in the next are no placeholder.</summary>
+    internal static IEnumerable<string> Placeholders(params string?[] templates) =>
+        templates.SelectMany(t => Placeholder().Matches(t ?? "")).Select(m => m.Groups[1].Value).Distinct();
 
     [GeneratedRegex(@"\{([^{}]+)\}")] internal static partial Regex Placeholder();
 }

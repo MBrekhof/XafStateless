@@ -1,7 +1,7 @@
 # CARD-3680: background step and Send email
 
-Status: approved by Martin on 2026-12-24, all four questions answered with the proposal (a). Part 1, the background step, is built;
-Send email is not. Reviewed once by Gemini and revised
+Status: approved by Martin on 2026-12-24, all four questions answered with the proposal (a). Both parts are built.
+Reviewed once by Gemini and revised
 after it; the revision was not reviewed again (`docs/reviews/2026-12-23-CARD-3680/`).
 
 ## What it adds
@@ -187,11 +187,13 @@ Details:
 designers, and the new kinds in the designer's lists. Published definitions and running instances are untouched. A runner loop
 is needed only when a definition uses the new effects.
 
-## To prove before building on it
+## Proved before building on it
 
-Signing in as the recipient from a background service. DevExpress documents `SignInManager.SignIn` in a nested scope for Blazor
-and Web API (docs 404929); it is not tried here without an HTTP request, nor with Windows or OAuth sign-in. If it does not hold
-everywhere, `IWorkflowMail` gets a method with which the host signs the recipient in. Only mail to users depends on it.
+Signing in as the recipient from a background service, with `SignInManager.SignIn` in a scope of its own (docs 404929) and without
+an HTTP request. Tried on 2026-12-24 against the demo's real startup, once with password sign-in and once with only Windows sign-in
+registered: the object space had the rights of that user, also for a user without any login record and with 24 sign-ins side by
+side; an inactive user was refused. The first took 375 ms, the next 3 to 15 ms. So `IWorkflowMail` needs no sign-in method.
+Not tried: OAuth and multi-tenancy.
 
 ## Order of work
 

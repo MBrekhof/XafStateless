@@ -10,16 +10,21 @@ using XafStateless.Module.BusinessObjects;
 namespace XafStateless.Module.Services;
 
 /// <summary>
-/// Runs the work Start job effects asked for (CARD-3680). Singleton; the host calls <see cref="RunNextAsync"/> in one or more loops,
+/// Runs the work Start job effects and sends the mails Send email effects asked for (CARD-3680). Singleton; the host calls <see cref="RunNextAsync"/> in one or more loops,
 /// on one or more nodes. A row is taken by saving attempt + 1 and a new <see cref="WorkflowJobRun.DueUtc"/> (the optimistic lock
 /// lets one runner win), run outside any transaction, and its result saved only while the row is still taken by that attempt. For a
 /// Background state the workflow then continues in a save of its own; a crash or refusal there repeats only that save, never the work.
 /// </summary>
 public sealed class WorkflowJobRunner(WorkflowRuntime runtime, WorkflowJobCatalog jobs, DefinitionStore store, IServiceScopeFactory scopes,
-    TimeProvider clock, ILogger<WorkflowJobRunner>? log = null)
+    TimeProvider clock, IWorkflowMail? mail = null, ILogger<WorkflowJobRunner>? log = null)
 {
+    /// <summary>Test seam: signs a recipient in and opens an object space with their permissions.</summary>
+    internal Func<IServiceProvider, ISecurityUser, Type, IObjectSpace> SignIn { get; set; } = WorkflowMailJob.SignIn;
+
+    IWorkflowJob? JobOf(WorkflowJobRun run) => run.Target == null ? jobs.Find(run.Job) : mail == null ? null : new WorkflowMailJob(mail, SignIn);
+
     /// <summary>The shadow column of <see cref="WorkflowJobRun"/> (declared by <c>ConfigureXafStateless</c>) with the argument its
-    /// placeholders filled: no XAF member, so no view, criteria or Web API reaches it. Not for Middle Tier hosts.</summary>
+    /// placeholders filled, or a mail's snapshot of the values and the address: no XAF member, so no view, criteria or Web API reaches it. Not for Middle Tier hosts.</summary>
     public const string ArgumentColumn = "Filled";
 
     /// <summary>After the time limit a row waits this long before another runner may take it.</summary>
@@ -70,9 +75,10 @@ public sealed class WorkflowJobRunner(WorkflowRuntime runtime, WorkflowJobCatalo
                     run.DueUtc = now + Refused;
                     return true;
                 }
-                var job = jobs.Find(run.Job);
+                var job = JobOf(run);
                 var type = os.TypesInfo.FindTypeInfo(run.Instance?.SubjectType ?? "")?.Type;
-                if ((job == null ? $"the job '{run.Job}' is not registered in this application"
+                if ((job == null && run.Target != null ? "this application does not send mail"
+                     : job == null ? $"the job '{run.Job}' is not registered in this application"
                      : type == null ? "the class of the record does not exist in this application"
                      : run.Attempts >= job.MaxAttempts ? $"no result after {run.Attempts} attempts; the last one was interrupted" : null) is { } reason)
                 {
@@ -139,11 +145,12 @@ public sealed class WorkflowJobRunner(WorkflowRuntime runtime, WorkflowJobCatalo
     void Finish(IObjectSpace os, WorkflowJobRun run, string outcome, string? message)
     {
         var waiting = run.Instance is { } instance && instance.JobRunId == run.ID ? instance : null;
-        if (outcome != EffectDef.JobFailed && (jobs.Outcomes(run.Job)?.Contains(outcome) != true
+        var isMail = run.Target != null;
+        if (!isMail && outcome != EffectDef.JobFailed && (jobs.Outcomes(run.Job)?.Contains(outcome) != true
                 || (waiting?.Definition is { } d && store.Get(os, d.ID).From(run.StateKey).All(t => t.Trigger != outcome))))
             (outcome, message) = (EffectDef.JobFailed, $"the job ended with '{outcome}', which this workflow does not know. {message}".TrimEnd());
         (run.State, run.Outcome, run.Message, run.FinishedUtc, run.DueUtc) =
-            (outcome == EffectDef.JobFailed ? JobRunState.Failed : JobRunState.Done, outcome, message, Now, waiting == null ? null : Now + Refused);
+            (outcome == EffectDef.JobFailed ? JobRunState.Failed : isMail && outcome == WorkflowMailJob.Skipped ? JobRunState.Skipped : JobRunState.Done, outcome, message, Now, waiting == null ? null : Now + Refused);
     }
 
     /// <summary>Leaves the Background state by the saved outcome. Refused (the next task has no user, the host's validation) or failed:
@@ -177,7 +184,7 @@ public sealed class WorkflowJobRunner(WorkflowRuntime runtime, WorkflowJobCatalo
     /// workflow has left that state by its Failed exit, and what follows is up to the next state.</summary>
     public RunResult TryAgain(WorkflowCaller c, Guid runId)
     {
-        if (c.Secured is ISecuredObjectSpace
+        if (PermissionJudge.NeedsJudging(c)
             && !(c is { Secured: EFCoreObjectSpace secured, Security: { } security } && secured.GetObjectByKey<WorkflowJobRun>(runId) is { } row
                  && new PermissionJudge(secured, security).MayWrite(row)))
             return new(false, "trying background work again requires write access to it", []);

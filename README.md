@@ -1,8 +1,8 @@
 # XafStateless
 
 End users define workflows as data in a DevExpress XAF app. They add states, draw transitions and choose what each
-state does from a small set of step types (a human task, a timed wait, an automatic decision, work in the background, a notification, setting a
-field), without a developer or a deployment. Definitions are **versioned**: a draft is edited and **validated before
+state does from a small set of step types (a human task, a timed wait, an automatic decision, work in the background, a notification, a mail,
+setting a field), without a developer or a deployment. Definitions are **versioned**: a draft is edited and **validated before
 publish**, and running work stays on the version it started on. The published definition runs on the
 [Stateless](https://github.com/dotnet-state-machine/stateless) state-machine library. **Fields can be locked per
 state**, in the UI and again at save. The **diagram is generated from the same definition** that runs, so the picture
@@ -81,7 +81,8 @@ Proof of concept, feature-complete for the demo:
   requester (the user who started the workflow); Increment counts attempts for a Decision to limit; Run action runs a
   host-registered action in the transition's commit, for records other than the subject;
 - background work: a Start job effect runs a job of the host after the save; a Background state waits for it and leaves by its
-  outcome, with attempts, a time limit and a list of what ran and what failed;
+  outcome, with attempts, a time limit and a list of what ran and what failed. A Send email effect mails users (each with only
+  what they may read), or an outside address with only the fields the host released;
 - per-state field locks;
 - the permission matrix;
 - entry screens: a page opened from the navigation (lookup, checkboxes, a list of subjects) whose Start action starts the
@@ -103,7 +104,8 @@ Coverage:
   a caption, trigger, role, criteria or locked member draws as text, light and dark.
 - The canvas: `CanvasTests` draws, configures and publishes a workflow in the demo without opening a tab or pressing Refresh;
   `CanvasScriptTests` loads the canvas script into a blank page (no demo needed). `DefinitionPartTests` covers the popups.
-- Background work: `BackgroundWorkTests` draws a workflow that waits for the demo's `import-prices` job and follows two outcomes.
+- Background work: `BackgroundWorkTests` draws a workflow that waits for the demo's `import-prices` job and follows two outcomes, and one that
+  sends mail to roles, a field and a fixed address.
 - The scenarios: `ScenarioTests` follows the two pages in [docs/scenarios](docs/scenarios) step by step and takes their
   pictures (`scenario-*.png`; copy them to `docs/screenshots` after a change).
 

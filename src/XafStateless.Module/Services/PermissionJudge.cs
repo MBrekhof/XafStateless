@@ -118,6 +118,16 @@ sealed class PermissionJudge(EFCoreObjectSpace space, IRequestSecurityStrategy s
             ? (ef, provider.CreateSelectDataSecurity(ef)) : null;
     }
 
+    /// <summary>True when <paramref name="space"/> applies its user's permissions. The class alone does not tell: in a host with XAF
+    /// security the non-secured spaces are SecuredEFCoreObjectSpaces too, with the security of their context switched off.</summary>
+    public static bool IsSecured(IObjectSpace space) => space is ISecuredObjectSpace
+        && (space is not EFCoreObjectSpace { DbContext: { } ctx }
+            || ((IInfrastructure<IServiceProvider>)ctx).Instance.GetService(typeof(ISecurityEnabledOption)) is not ISecurityEnabledOption { EnableSecurity: false });
+
+    /// <summary>True when a caller must show Write access: they come with a secured space, or with a strategy, whose permissions then
+    /// decide also when their space checks nothing.</summary>
+    public static bool NeedsJudging(WorkflowCaller c) => c.Secured is ISecuredObjectSpace && (c.Security != null || IsSecured(c.Secured));
+
     static bool Fits(EFCoreObjectSpace space, DevExpress.ExpressApp.DC.ITypeInfo type, object record, string[] criteria)
     {
         // Not DbContext.GetService<T>(): that throws when the context is not a secured one.

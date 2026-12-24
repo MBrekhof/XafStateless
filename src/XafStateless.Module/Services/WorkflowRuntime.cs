@@ -5,6 +5,7 @@ using DevExpress.ExpressApp;
 using DevExpress.ExpressApp.DC;
 using DevExpress.ExpressApp.EFCore;
 using DevExpress.ExpressApp.Security;
+using DevExpress.Persistent.BaseImpl.EF.PermissionPolicy;
 using Microsoft.Extensions.Logging;
 using XafStateless.Engine;
 using XafStateless.Module.BusinessObjects;
@@ -252,7 +253,7 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
         var secured = c.Secured?.GetObjectByKey(type.Type, subjectId);
         if (os.GetObjectByKey(type.Type, subjectId) is not IWorkflowSubject subject || (c.Secured != null && secured == null))
             return (null, $"the {type.Name} does not exist or cannot be read");
-        if (write && c.Secured is ISecuredObjectSpace
+        if (write && PermissionJudge.NeedsJudging(c)
             && !(c is { Secured: EFCoreObjectSpace space, Security: { } security } && new PermissionJudge(space, security).MayWrite(secured!)))
             return (null, $"changing the workflow of this {type.Name} requires write access to it");
         instance ??= by == By.Subject ? subject.Workflow : null;
@@ -333,7 +334,7 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
                     // CARD-2788: and the values of this moment (a later SetField or a resubmit does not rewrite the notice).
                     if (x.Os is EFCoreObjectSpace { DbContext: var ctx } && WorkflowNotifications.HasSnapshot(ctx))
                         ctx.Entry(note).Property(WorkflowNotifications.SnapshotColumn).CurrentValue =
-                            WorkflowNotifications.Snapshot(x.Os, x.Type, x.Subject, note.Body);
+                            WorkflowNotifications.Snapshot(x.Os, x.Type, x.Subject, true, note.Body);
                     break;
                 case EffectKind.RunAction:
                     // Trusted host code inside this command (see IWorkflowAction): its writes through x.Os commit with the transition.
@@ -348,6 +349,19 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
                     (run.State, run.CreatedUtc, run.DueUtc, run.WorkflowWaits) = (JobRunState.Pending, now, now, state.Kind == StateKind.Background);
                     x.Scope!.Context.Entry(run).Property(WorkflowJobRunner.ArgumentColumn).CurrentValue = WorkflowNotifications.Fill(x.Os, x.Type, x.Subject, run.Argument);
                     if (run.WorkflowWaits) instance.JobRunId = run.ID;
+                    break;
+                case EffectKind.SendEmail:
+                    // One row per mail, so trying one again never sends the others twice. WorkflowMailJob checks who may still get it.
+                    var addressField = EffectDef.AddressField(effect.Target) is { } from ? $"{{{from}}}" : null;
+                    var filled = WorkflowNotifications.Snapshot(x.Os, x.Type, x.Subject, !effect.IsOutside, effect.MailSubject, effect.Value, addressField);
+                    foreach (var (id, name) in Recipients(x, effect))
+                    {
+                        var mail = x.Os.CreateObject<WorkflowJobRun>();
+                        (mail.Instance, mail.StateKey, mail.Subject, mail.Job, mail.Argument) = (instance, key, Display(x), WorkflowMailJob.Caption, effect.Value ?? "");
+                        (mail.State, mail.CreatedUtc, mail.DueUtc) = (JobRunState.Pending, now, now);
+                        (mail.Target, mail.UserId, mail.Recipient, mail.MailSubject) = (effect.Target, id, name, effect.MailSubject);
+                        x.Scope!.Context.Entry(mail).Property(WorkflowJobRunner.ArgumentColumn).CurrentValue = filled;
+                    }
                     break;
                 case EffectKind.RunRules:
                     var ruleSet = x.Def!.RuleSet(effect.Target)
@@ -391,6 +405,20 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
 
     /// <summary>The subject's display text, for the rows people see in a list.</summary>
     static string Display(Cmd x) => Convert.ToString(x.Type.DefaultMember?.GetValue(x.Subject), CultureInfo.InvariantCulture) ?? x.Subject.ToString() ?? "";
+
+    /// <summary>Who a Send email effect writes to, at this moment. Always at least one: a row without a user fails with the reason, so an
+    /// empty member or role shows in the list.</summary>
+    static IReadOnlyList<(Guid? Id, string Name)> Recipients(Cmd x, EffectDef effect)
+    {
+        if (effect.Target == EffectDef.FixedAddress) return [(null, effect.Address?.Trim() ?? "")];
+        if (EffectDef.AddressField(effect.Target) != null) return [(null, effect.Target)];
+        if (effect.Target == EffectDef.Requester) return [(x.Instance!.StartedById, x.Instance.StartedBy ?? effect.Target)];
+        if (EffectDef.UserMember(effect.Target) is { } member) return [User(x, member) is { } user ? (user.Id, user.Name) : (null, effect.Target)];
+        // Kept simple, as WorkflowRoleCatalog: PermissionPolicyRole and its users only.
+        var users = x.Os.GetObjectsQuery<PermissionPolicyRole>().Where(r => r.Name == effect.Target).SelectMany(r => r.Users).Where(u => u.IsActive)
+            .Select(u => new { u.ID, u.UserName }).Distinct().OrderBy(u => u.UserName).ToList();
+        return users.Count == 0 ? [(null, effect.Target)] : users.Select(u => ((Guid?)u.ID, u.UserName)).ToList();
+    }
 
     /// <summary>The active user a user member of the command space's subject holds now, by key and name; null when it is empty
     /// or the user is inactive. A member that is not a user member (validation refuses that) throws.</summary>

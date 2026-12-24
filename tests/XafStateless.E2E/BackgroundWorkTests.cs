@@ -125,4 +125,68 @@ public class BackgroundWorkTests : CanvasTest
         }
         catch { await Shot(Page, "zz-try-again-failed"); throw; }
     }
+
+    /// <summary>The recipients are signed in by the demo's background loop, without a request: the designers may not read the request, which
+    /// only their own permissions tell.</summary>
+    [Test]
+    public async Task A_workflow_sends_mail_to_those_who_may_read_the_record()
+    {
+        SetDefaultExpectTimeout(S.TimeoutMs);
+        var name = $"mail-{Guid.NewGuid():N}"[..14];
+        await LogIn(Page, "Admin");
+        await CloseAllTabs(Page);
+        await Nav(Page, "Workflow", "Workflow Definition");
+        await Button(Page, "New").ClickAsync();
+        await Page.GetByRole(AriaRole.Textbox, new() { Name = "Name*" }).FillAsync(name);
+        await Pick(Page, "Target Type Name*", "Purchase Request");
+        await Design.ClickAsync();
+        ILocator Field(string label) => Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = label, Exact = true });
+        async Task Mail(string target, string? address = null)
+        {
+            await Popup(Page).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
+            await Expect(Page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);
+            await Expect(Field("Mail Subject")).ToHaveCountAsync(0);
+            await Pick(Page, "Kind", "Send email");
+            await Pick(Page, "Target*", target);
+            await Field("Mail Subject").FillAsync("Order {Title}");
+            await Field("Value").FillAsync("We order {Title}.");
+            if (address == null) await Expect(Field("Address")).ToHaveCountAsync(0);
+            else
+            {
+                await Field("Address").FillAsync(address);
+                await Shot(Page, "56-send-email");
+            }
+            await ClosePopup(Page, 1);
+        }
+        try
+        {
+            await AddStep("ordered", "Ordered", "Manual", async () =>
+            {
+                await Mail("Approvers");
+                await Mail("WorkflowDesigners");
+                await Mail("[SupplierEmail]");
+                await Mail("Fixed address", "orders@example.com");
+                await Shot(Page, "57-mail-effects");
+            });
+            await AddStep("end", "End", "Final");
+            await Tool("Fit").ClickAsync();
+            await Connect("Ordered", "End");
+            await Button(Page, "Publish").ClickAsync();
+            await Expect(Alert(Page, $"'{name}' v1 published.")).ToBeVisibleAsync();
+
+            await NewRequest(Page, $"Desk {name}", 50);
+            await Choose(Page, "Start workflow", name);
+            await Expect(Button(Page, "Transition")).ToBeVisibleAsync();
+
+            await Nav(Page, "Workflow", "Background work");
+            ILocator Mailed(string recipient, string state) => Row(Page, $"Desk {name}", recipient).Filter(new() { HasText = state });
+            await Until("the mails were handled", async () => { await Refresh(Page); return await Row(Page, $"Desk {name}", "Pending").CountAsync() == 0; });
+            await Expect(Mailed("approver", "Done")).ToHaveCountAsync(1);
+            await Expect(Mailed("designer", "the user may not read the record")).ToHaveCountAsync(1);
+            await Expect(Mailed("[SupplierEmail]", "[SupplierEmail] is empty")).ToHaveCountAsync(1);
+            await Expect(Mailed("orders@example.com", "Done")).ToHaveCountAsync(1);
+            await Shot(Page, "58-mail-list");
+        }
+        catch { await Shot(Page, "zz-mail-failed"); throw; }
+    }
 }

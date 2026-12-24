@@ -17,13 +17,23 @@ public interface IStringLookupSource
     IEnumerable<string> LookupValues(string memberName, Func<IReadOnlyList<string>> roleNames, Func<IReadOnlyList<string>> actionNames) =>
         LookupValues(memberName, roleNames);
 
-    /// <param name="jobNames">Supplied by the editor: the host's job names (<see cref="StringLookup.JobNames"/>), as for actions.</param>
-    IEnumerable<string> LookupValues(string memberName, Func<IReadOnlyList<string>> roleNames, Func<IReadOnlyList<string>> actionNames,
-        Func<IReadOnlyList<string>> jobNames) => LookupValues(memberName, roleNames, actionNames);
+    /// <summary>What the editors call. <paramref name="host"/> is supplied by the editor; each list is read only when asked for.</summary>
+    IEnumerable<string> LookupValues(string memberName, HostLookups host) => LookupValues(memberName, host.RoleNames, host.ActionNames);
 
     /// <summary>The text shown for <paramref name="value"/> in the list and the field; the value itself unless a member
     /// stores something that reads badly (XSM-025: a full class name shows as its caption).</summary>
     string LookupText(string memberName, string value) => value;
+}
+
+/// <summary>The names only the host knows: its roles, workflow actions, jobs, and per class what mail to outside addresses may use
+/// (<see cref="IWorkflowMail.OutsideFields"/>; null: no such mail).</summary>
+public sealed record HostLookups(Func<IReadOnlyList<string>> RoleNames, Func<IReadOnlyList<string>> ActionNames, Func<IReadOnlyList<string>> JobNames,
+    Func<Type, IReadOnlyCollection<string>?> OutsideFields)
+{
+    public static readonly HostLookups None = new(() => [], () => [], () => [], _ => null);
+
+    public static HostLookups From(IServiceProvider services) => new(StringLookup.RoleNames(services), StringLookup.ActionNames(services),
+        () => services.GetRequiredService<WorkflowJobCatalog>().Names, type => services.GetService<IWorkflowMail>()?.OutsideFields(type));
 }
 
 public static class StringLookup
@@ -43,7 +53,4 @@ public static class StringLookup
 
     /// <summary>The host's registered workflow action names (<see cref="WorkflowActionCatalog"/>).</summary>
     public static Func<IReadOnlyList<string>> ActionNames(IServiceProvider services) => () => services.GetRequiredService<WorkflowActionCatalog>().Names;
-
-    /// <summary>The host's registered job names (<see cref="WorkflowJobCatalog"/>).</summary>
-    public static Func<IReadOnlyList<string>> JobNames(IServiceProvider services) => () => services.GetRequiredService<WorkflowJobCatalog>().Names;
 }

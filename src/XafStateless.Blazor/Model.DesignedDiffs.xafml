@@ -27,5 +27,12 @@
         </LayoutGroup>
       </Layout>
     </DetailView>
+    <!-- The newest work first: by its default property, a failure of today would be pages away. -->
+    <ListView Id="WorkflowJobRun_ListView">
+      <Columns>
+        <ColumnInfo Id="Subject" SortIndex="-1" SortOrder="None" />
+        <ColumnInfo Id="CreatedUtc" SortIndex="0" SortOrder="Descending" />
+      </Columns>
+    </ListView>
   </Views>
 </Application>

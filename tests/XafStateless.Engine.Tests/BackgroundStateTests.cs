@@ -10,6 +10,7 @@ public class BackgroundStateTests
         public string? CheckCriteria(string c) => null;
         public string? CheckEffect(EffectDef e) => e.Kind == EffectKind.StartJob && JobOutcomes(e.Target) == null ? $"job '{e.Target}' is not registered" : null;
         public string? CheckMember(string m) => null;
+        public string? CheckUserMember(string m) => m == "Buyer" ? null : "not a user";
         public IReadOnlyList<string>? JobOutcomes(string job) => job == "import" ? ["Done", "Rejected", EffectDef.JobFailed] : null;
     }
 
@@ -49,6 +50,16 @@ public class BackgroundStateTests
         Assert.Equal(3, errs.Count);
         Assert.All(errs, e => Assert.Contains("set the Kind to Background", e));
         Assert.Empty(V(Def(new("importing", "Importing", StateKind.Manual, OnEntry: [Import]), new TransitionDef("importing", "Next", "check"))));
+    }
+
+    [Theory, InlineData("Approvers", null), InlineData("@requester", null), InlineData("@Buyer", null), InlineData("[Email]", null), InlineData("@fixed", null),
+     InlineData("Nobody", "role 'Nobody' does not exist"), InlineData("[]", "role '[]' does not exist")]
+    public void Send_email_takes_a_role_a_user_or_an_address(string target, string? error)
+    {
+        var mail = new EffectDef(EffectKind.SendEmail, target, "text") { MailSubject = "subject" };
+        var errs = V(Def(new("importing", "Importing", StateKind.Background, OnEntry: [Import, mail])));   // beside the job: nothing waits for it
+        Assert.Equal(error is null ? [] : [error], errs);
+        Assert.Equal(target is "[Email]" or "@fixed", mail.IsOutside);
     }
 
     [Fact] public void Work_does_not_repeat_without_a_pause()
