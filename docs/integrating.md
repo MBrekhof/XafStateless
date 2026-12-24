@@ -775,7 +775,8 @@ written by the runtime only. Finished rows can be deleted; the module does not c
 Run the host, log on as a designer, and open **Workflow > Workflow Definition**. Create a definition for the subject
 class, on the Design tab or in the States and Transitions lists, and publish it: the diagram draws under the tabs. Then, as a participant, open a subject
 and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path against the demo. For your users, the
-[two scenarios](scenarios/create-a-workflow.md) show creating and modifying a workflow step by step.
+scenarios show [creating](scenarios/create-a-workflow.md) and [modifying](scenarios/modify-a-workflow.md) a workflow and
+[sending an email](scenarios/send-an-email.md) step by step.
 
 ## Limits
 

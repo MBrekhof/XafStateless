@@ -153,12 +153,13 @@ public abstract class DemoTest : PageTest
         await Expect(Button(p, "Decide")).ToBeHiddenAsync();   // decided: no outcomes left for this task
     }
 
-    protected async Task NewRequest(IPage p, string title, decimal amount)
+    protected async Task NewRequest(IPage p, string title, decimal amount, string? supplierEmail = null)
     {
         await Nav(p, "Default", "Purchase Request");
         await Button(p, "New").ClickAsync();
         await p.GetByRole(AriaRole.Textbox, new() { Name = "Title" }).FillAsync(title);
         await p.GetByRole(AriaRole.Spinbutton, new() { Name = "Amount" }).FillAsync(amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (supplierEmail != null) await p.GetByRole(AriaRole.Textbox, new() { Name = "Supplier Email" }).FillAsync(supplierEmail);
         await Button(p, "Save").ClickAsync();
         await Expect(Button(p, "Start workflow")).ToBeVisibleAsync();
     }

@@ -51,7 +51,7 @@ automatic starts. Importing files goes in a package of its own, not in this repo
 
 ## Scenarios (CARD-3657) and Start workflow (CARD-3658)
 
-- `docs/scenarios/`: create a workflow, modify a workflow. `ScenarioTests` follows both and takes the pictures; change page and
+- `docs/scenarios/`: create a workflow, modify a workflow, send an email (CARD-3701). `ScenarioTests` follows them and takes the pictures; change page and
   test together. Scenario 2 changes `quick-approval` from scenario 1, not `purchase-request`.
 - **Behaviour change (CARD-3658):** Start workflow always opens its list, also with one workflow. Before, a click started the
   first workflow by name when several were published. A host test that clicks Start once must pick the item. Goes out with

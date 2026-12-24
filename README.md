@@ -23,8 +23,8 @@ next to it show the same unsaved work, and one Save or Publish stores all of it.
 
 ![The Design tab: three steps connected by dragging](docs/screenshots/designer-canvas.png)
 
-Step by step, in the demo: [create a workflow](docs/scenarios/create-a-workflow.md) and
-[modify a workflow](docs/scenarios/modify-a-workflow.md).
+Step by step, in the demo: [create a workflow](docs/scenarios/create-a-workflow.md),
+[modify a workflow](docs/scenarios/modify-a-workflow.md) and [send an email](docs/scenarios/send-an-email.md).
 
 ## Compared with XAF's StateMachine module
 
@@ -82,7 +82,8 @@ Proof of concept, feature-complete for the demo:
   host-registered action in the transition's commit, for records other than the subject;
 - background work: a Start job effect runs a job of the host after the save; a Background state waits for it and leaves by its
   outcome, with attempts, a time limit and a list of what ran and what failed. A Send email effect mails users (each with only
-  what they may read), or an outside address with only the fields the host released;
+  what they may read), or an outside address with only the fields the host released
+  ([for administrators](docs/scenarios/send-an-email.md), [for developers](docs/integrating.md#send-email));
 - per-state field locks;
 - the permission matrix;
 - entry screens: a page opened from the navigation (lookup, checkboxes, a list of subjects) whose Start action starts the
@@ -106,7 +107,7 @@ Coverage:
   `CanvasScriptTests` loads the canvas script into a blank page (no demo needed). `DefinitionPartTests` covers the popups.
 - Background work: `BackgroundWorkTests` draws a workflow that waits for the demo's `import-prices` job and follows two outcomes, and one that
   sends mail to roles, a field and a fixed address.
-- The scenarios: `ScenarioTests` follows the two pages in [docs/scenarios](docs/scenarios) step by step and takes their
+- The scenarios: `ScenarioTests` follows the three pages in [docs/scenarios](docs/scenarios) step by step and takes their
   pictures (`scenario-*.png`; copy them to `docs/screenshots` after a change).
 
 Host trial: the module was added to a second XAF host (its own job framework, Hangfire, Web API) by following
@@ -178,6 +179,7 @@ See **[docs/integrating.md](docs/integrating.md)**. It covers:
 - `AddXafStateless()` and the Mermaid script tags;
 - role seeding and subject classes;
 - the timer and notification delivery;
+- background work and sending email;
 - the limits.
 
 ## License

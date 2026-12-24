@@ -10,12 +10,13 @@ public class ScenarioTests : CanvasTest
     const string Name = "quick-approval", First = "Office chairs", Second = "Projector";
 
     /// <summary>An effect in the open step popup.</summary>
-    async Task AddEffect(string kind, string target, string value)
+    async Task AddEffect(string kind, string target, string value, string? mailSubject = null)
     {
         await Popup(Page).GetByRole(AriaRole.Button, new() { Name = "New", Exact = true }).ClickAsync();
         await Expect(Page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);
         if (kind != "Notify") await Pick(Page, "Kind", kind);   // Notify is the default
         await Pick(Page, "Target*", target);
+        if (mailSubject != null) await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Mail Subject", Exact = true }).FillAsync(mailSubject);
         await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Value", Exact = true }).FillAsync(value);
         await ClosePopup(Page, 1);
     }
@@ -55,6 +56,76 @@ public class ScenarioTests : CanvasTest
             await Modify(approver);
         }
         catch { await Shot(Page, "zz-scenario-designer"); await Shot(approver, "zz-scenario-approver"); throw; }
+    }
+
+    /// <summary>docs/scenarios/send-an-email.md; stands on its own.</summary>
+    [Test]
+    public async Task Send_an_email()
+    {
+        const string name = "order-mail", title = "Desk lamps", supplierText = "Please deliver {Title}.";
+        SetDefaultExpectTimeout(S.TimeoutMs);
+        var approver = await LogIn(await (await Browser.NewContextAsync(ContextOptions())).NewPageAsync(), S.Approver);
+        await CloseAllTabs(approver);
+        await LogIn(Page, S.Designer);
+        await CloseAllTabs(Page);
+        try
+        {
+            // 1. The definition and its two steps.
+            await Nav(Page, "Workflow", "Workflow Definition");
+            await Button(Page, "New").ClickAsync();
+            await Page.GetByRole(AriaRole.Textbox, new() { Name = "Name*" }).FillAsync(name);
+            await Pick(Page, "Target Type Name*", "Purchase Request");
+            await Design.ClickAsync();
+            await AddStep("draft", "Draft");
+
+            // 2. The mails.
+            await AddStep("ordered", "Ordered", "Final", async () =>
+            {
+                await AddEffect("Send email", "@requester", "We ordered {Title} for {Amount}.", "Your request {Title} is ordered");
+                await AddEffect("Send email", "[SupplierEmail]", supplierText, "Order: {Title}");
+                await Popup(Page).GetByRole(AriaRole.Gridcell, new() { Name = "[SupplierEmail]", Exact = true }).ClickAsync();
+                await Expect(Page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);
+                await Shot(Page, "scenario-mail-effect");
+                await ClosePopup(Page, 1);
+            });
+            await Tool("Fit").ClickAsync();
+            await ConnectAs("Draft", "Ordered", "Order");
+
+            // 3. An amount in the supplier's mail is refused.
+            async Task SupplierText(string text)
+            {
+                await Step("Ordered").DblClickAsync();
+                await Popup(Page).GetByRole(AriaRole.Gridcell, new() { Name = "[SupplierEmail]", Exact = true }).ClickAsync();
+                await Expect(Page.GetByRole(AriaRole.Dialog)).ToHaveCountAsync(2);
+                await Popup(Page).GetByRole(AriaRole.Textbox, new() { Name = "Value", Exact = true }).FillAsync(text);
+                await ClosePopup(Page, 1);
+                await ClosePopup(Page);
+            }
+            await Expect(Canvas.Locator(".node.problem")).ToHaveCountAsync(0);
+            await SupplierText(supplierText + " Price: {Amount}");
+            await Expect(Step("Ordered")).ToHaveClassAsync(new Regex("problem"));
+            await Expect(Button(Page, "Publish")).ToBeDisabledAsync();
+            await Expect(Button(Page, "Publish")).ToHaveAttributeAsync("title", new Regex("'Amount' is not released for mail to outside addresses"));
+            await SupplierText(supplierText);
+            await Expect(Canvas.Locator(".node.problem")).ToHaveCountAsync(0);
+            await Button(Page, "Publish").ClickAsync();
+            await Expect(Alert(Page, $"'{name}' v1 published.")).ToBeVisibleAsync();
+
+            // 4. A request, and its two mails in the list.
+            await NewRequest(approver, title, 75, "sales@example.com");
+            await Choose(approver, "Start workflow", name);
+            await Choose(approver, "Transition", "Order");
+            await Expect(WorkflowLink(approver, "Ordered")).ToBeVisibleAsync();
+            await Nav(Page, "Workflow", "Background work");
+            foreach (var recipient in new[] { "approver", "[SupplierEmail]" })
+                await Until($"the mail to {recipient} is sent", async () =>
+                {
+                    await Refresh(Page);
+                    return await Row(Page, title, recipient).Filter(new() { HasText = "Sent" }).CountAsync() == 1;
+                });
+            await Shot(Page, "scenario-mail-list");
+        }
+        catch { await Shot(Page, "zz-scenario-mail-designer"); await Shot(approver, "zz-scenario-mail-approver"); throw; }
     }
 
     /// <summary>docs/scenarios/create-a-workflow.md</summary>
