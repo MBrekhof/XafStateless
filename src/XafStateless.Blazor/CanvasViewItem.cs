@@ -5,6 +5,7 @@ using DevExpress.ExpressApp.Blazor.Components.Models;
 using DevExpress.ExpressApp.Editors;
 using DevExpress.ExpressApp.Model;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using XafStateless.Engine;
 using XafStateless.Module.BusinessObjects;
 using XafStateless.Module.Controllers;
@@ -96,7 +97,7 @@ public sealed class CanvasViewItem(IModelViewItem model, Type objectType) :
     internal void Move(string id, int x, int y) => Edit((os, d) => { if (State(os, d, id) is { } s) DefinitionEdit.Move(os, d, s, x, y); return id; });
 
     internal string? Connect(string from, string to) => Edit((os, d) =>
-        State(os, d, from) is { } a && State(os, d, to) is { } b ? IdOf(DefinitionEdit.Connect(os, d, a, b)) : null);
+        State(os, d, from) is { } a && State(os, d, to) is { } b ? IdOf(DefinitionEdit.Connect(os, d, a, b, application!.ServiceProvider.GetRequiredService<WorkflowJobCatalog>())) : null);
 
     internal void Reconnect(string id, string to) => Edit((os, d) =>
     {

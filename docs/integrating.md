@@ -22,7 +22,7 @@ host's `nuget.config` with a token that can read packages). Versions from 0.7.0 
 6.1.8: raise lower pins in the host. This repository's demo and tests use `ProjectReference`s to the same projects.
 
 **Schema.** The package ships no migration. The seven workflow tables come from XAF's schema update, so after adding the
-package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table) run the
+package (or moving to a new version; 0.7.0 adds the nullable columns `CanvasX` and `CanvasY` to the states table; the version after it adds the table `WorkflowJobRuns` and the nullable column `JobRunId` on the instances) run the
 host once with its database update switch (XAF's
 `--updateDatabase` switch); outside a debugger a schema mismatch otherwise stops the app at startup.
 
@@ -73,6 +73,7 @@ public DbSet<WorkflowTransition> WorkflowTransitions { get; set; }
 public DbSet<WorkflowInstance> WorkflowInstances { get; set; }
 public DbSet<WorkflowTask> WorkflowTasks { get; set; }
 public DbSet<WorkflowNotification> WorkflowNotifications { get; set; }
+public DbSet<WorkflowJobRun> WorkflowJobRuns { get; set; }
 ```
 
 ### Model configuration
@@ -155,9 +156,9 @@ using XafStateless.Module;   // AddXafStateless is an extension method in this n
 services.AddXafStateless();
 ```
 
-This registers `DefinitionStore`, `DefinitionService` and `WorkflowRuntime` as singletons, plus `TimeProvider.System`
-(added only if none is registered, so a host or test can supply its own clock). The timer and the notification
-dispatcher are **not** registered here; the host owns them (steps 8 and 9).
+This registers `DefinitionStore`, `DefinitionService`, `WorkflowRuntime` and `WorkflowJobRunner` as singletons, plus `TimeProvider.System`
+(added only if none is registered, so a host or test can supply its own clock). The timer, the notification
+dispatcher and the loop for background work are **not** registered here; the host owns them (steps 8, 9 and 12).
 
 ## 5. Host page: Mermaid
 
@@ -223,8 +224,8 @@ PermissionPolicyRole GrantRole(string name, Action<PermissionPolicyRole> grant) 
 
 - **`GrantDesigner(role)`** grants:
   - full CRUD on definitions, states, transitions and effects;
-  - read on instances, tasks and notifications;
-  - the Workflow navigation items (Definition, Task, Notification).
+  - read on instances, tasks, notifications and background work;
+  - the Workflow navigation items (Definition, Task, Notification, Background work).
 - **`GrantParticipant(role, params (Type subjectType, string navigationItemId)[] subjects)`** grants:
   - CRUD on each subject class, except writing its `Workflow` link;
   - read on the definition types;
@@ -641,7 +642,80 @@ screen (XSM-033). The demo's `StartRequestsScreen` (`XafStateless.Demo.Module/Bu
    (`TargetWindow.Current`): a new tab is skipped when the subject is already open in another tab, and that stale tab
    would show it without its workflow.
 
-## 12. Check it
+## 12. Background work (Start job effects)
+
+A **Start job** effect starts work of the host **after** the state is saved: an import, a call to another system, anything
+that takes minutes or can fail for outside reasons. (A Run action, step 10, runs inside the save.) What the workflow does
+meanwhile depends on the state the effect is on:
+
+- on a **Background** state the workflow waits, without buttons, and leaves by the transition named after the job's outcome;
+- on any other state it does not wait. A failure only shows in the list **Background work**.
+
+A Background state has exactly one Start job, one exit for each outcome of that job and one for `Failed`, which every job has.
+Its exits have no criteria and no role: put a Decision state after it for a condition. On the canvas a new exit is named after
+the first outcome that has none yet. A loop back to the job needs a Wait, a Task or a Manual state in it.
+
+Skip this step when no workflow uses Start job. To use it, the host needs three things.
+
+**1. A job**, registered like an action (demo: `Services/ImportPricesJob.cs`):
+
+```csharp
+public sealed class ImportPricesJob : IWorkflowJob
+{
+    public string Name => "import-prices";                        // the Target the designer picks
+    public IReadOnlyList<string> Outcomes => ["Done", "Rejected"];   // default: ["Done"]; "Failed" always exists besides these
+    public TimeSpan TimeLimit => TimeSpan.FromMinutes(30);        // default 15 minutes: then the token is cancelled
+    public int MaxAttempts => 3;                                  // the default
+
+    public async Task<WorkflowJobResult> RunAsync(WorkflowJobContext context, CancellationToken cancellation)
+    {
+        using var os = context.Services.GetRequiredService<INonSecuredObjectSpaceFactory>().CreateNonSecuredObjectSpace<PriceList>();
+        // context: RunId, Attempt, SubjectType, SubjectId, Argument (the effect's Value, placeholders filled), Services
+        // ... import, os.CommitChanges() ...
+        return new("Done", "120 prices imported");
+    }
+}
+
+services.AddSingleton<IWorkflowJob, ImportPricesJob>();
+```
+
+The contract:
+
+- **A job can run twice**: after a crash, or when saving its result failed. `RunId` is the same on every attempt; use it to
+  recognise work that is already done. A job that ignores its cancellation can even overlap with its next attempt.
+- An exception means "try again": after 1, 5, 30 and then every 120 minutes, until `MaxAttempts`; then the outcome is `Failed`.
+  Return `Failed` when trying again is pointless.
+- It runs without a user, as trusted host code, and saves its own object spaces. It leaves the workflow's rows alone, and the
+  field locks of the current state apply to it: let the next state change the subject (Set field, Run action).
+- Designers can read `Message` in the list. The text of an exception goes to the application log only; the list names its type
+  and the run's id.
+- An outcome the job does not declare or the workflow has no exit for, and a job the host no longer registers, end as `Failed`.
+- Jobs are singletons: thread-safe, no scoped constructor dependencies; take those from `context.Services`.
+
+**2. A loop that runs the work** (demo: `WorkflowJobService.cs`). `WorkflowJobRunner.RunNextAsync(cancellation)` runs one piece of
+due work and returns false when there was none:
+
+```csharp
+while (true)
+{
+    try { while (await runner.RunNextAsync(stoppingToken)) { } }
+    catch (Exception ex) when (!stoppingToken.IsCancellationRequested) { log.LogError(ex, "Background work failed"); }
+    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+}
+```
+
+One loop does one job at a time, so run a few side by side when jobs are long. Loops on several nodes are safe: a row is taken
+under the optimistic lock. Without a loop nothing runs, and a workflow in a Background state waits. When a job ended but the next
+state refuses the workflow (its task has no user, a validation rule), only that step is tried again, every minute, with a
+warning in the log.
+
+**3. The DbSet** `WorkflowJobRuns` (step 3) and the schema update.
+
+**Who sees it.** `GrantDesigner` gives Read on the Background work list; participants get nothing. **Try again**, on failed work
+no workflow waited for, needs Write on `WorkflowJobRun`, which only administrators have until the host grants it. The rows are
+written by the runtime only. Finished rows can be deleted; the module does not clean them up.
+
+## 13. Check it
 
 Run the host, log on as a designer, and open **Workflow > Workflow Definition**. Create a definition for the subject
 class, on the Design tab or in the States and Transitions lists, and publish it: the diagram draws under the tabs. Then, as a participant, open a subject
@@ -661,7 +735,7 @@ and run **Start workflow**. `tests/XafStateless.E2E` walks this whole path again
   context, is not seen by the delete guard.
 - **Single app instance** for the notification dispatcher. It takes no lease, so two nodes would both send the same
   notifications. The timer is safe on several nodes: each timer command Touches the instance, so the second node finds the
-  timer no longer due, or loses the race and skips it.
+  timer no longer due, or loses the race and skips it. Background work (step 12) is safe on several nodes too.
 - **Lock value comparisons happen in column form.** The lock guard converts a locked member's value with the member's
   mapped EF converter (value converters and enums alike) and compares it with the raw database column using the provider
   value comparer, so converted members are compared correctly. Where the ADO reader returns a different CLR type than the

@@ -99,6 +99,26 @@ public class DefinitionEditTests : IClassFixture<TestDb>
         Assert.Equal("draft", first.ToKey);
     }
 
+    /// <summary>The view validates on ObjectChanged (<c>DefinitionController</c>): the last one must see the finished edit, or
+    /// Publish stays disabled with a problem that is solved already.</summary>
+    [Fact] public void The_last_change_event_sees_the_finished_edit()
+    {
+        using var os = db.NewObjectSpace();
+        var d = Draft(os);
+        var svc = new DefinitionService(new DefinitionStore());
+        IReadOnlyList<string> Now() => svc.Validate(os, d, []).Messages;
+        IReadOnlyList<string>? seen = null;
+        os.ObjectChanged += (_, _) => seen = Now();
+        var added = DefinitionEdit.AddState(os, d, 0, 0);
+        Assert.NotEmpty(Now());   // no way in or out yet
+        Assert.Equal(Now(), seen);
+        DefinitionEdit.Connect(os, d, State(d, "review"), added);
+        Assert.Equal(Now(), seen);
+        DefinitionEdit.Connect(os, d, added, State(d, "ordered"));
+        Assert.Equal([], Now());
+        Assert.Equal(Now(), seen);
+    }
+
     [Fact] public void Deleting_a_state_takes_its_transitions_and_the_initial_state_with_it()
     {
         using var os = db.NewObjectSpace();

@@ -17,6 +17,10 @@ public interface IStringLookupSource
     IEnumerable<string> LookupValues(string memberName, Func<IReadOnlyList<string>> roleNames, Func<IReadOnlyList<string>> actionNames) =>
         LookupValues(memberName, roleNames);
 
+    /// <param name="jobNames">Supplied by the editor: the host's job names (<see cref="StringLookup.JobNames"/>), as for actions.</param>
+    IEnumerable<string> LookupValues(string memberName, Func<IReadOnlyList<string>> roleNames, Func<IReadOnlyList<string>> actionNames,
+        Func<IReadOnlyList<string>> jobNames) => LookupValues(memberName, roleNames, actionNames);
+
     /// <summary>The text shown for <paramref name="value"/> in the list and the field; the value itself unless a member
     /// stores something that reads badly (XSM-025: a full class name shows as its caption).</summary>
     string LookupText(string memberName, string value) => value;
@@ -39,4 +43,7 @@ public static class StringLookup
 
     /// <summary>The host's registered workflow action names (<see cref="WorkflowActionCatalog"/>).</summary>
     public static Func<IReadOnlyList<string>> ActionNames(IServiceProvider services) => () => services.GetRequiredService<WorkflowActionCatalog>().Names;
+
+    /// <summary>The host's registered job names (<see cref="WorkflowJobCatalog"/>).</summary>
+    public static Func<IReadOnlyList<string>> JobNames(IServiceProvider services) => () => services.GetRequiredService<WorkflowJobCatalog>().Names;
 }

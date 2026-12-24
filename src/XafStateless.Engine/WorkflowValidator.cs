@@ -10,6 +10,9 @@ public interface IWorkflowEnvironment
     /// <summary>null = ok: <paramref name="member"/> is a reference of the subject to the application's users, so a task or a
     /// notification can address it as <c>@member</c> (CARD-2615). An environment that does not know users refuses.</summary>
     string? CheckUserMember(string member) => $"'{member}' is not a reference to the application's users";
+    /// <summary>The outcomes of the host's job <paramref name="job"/>, <see cref="EffectDef.JobFailed"/> included; null: no such
+    /// job (which <see cref="CheckEffect"/> reports).</summary>
+    IReadOnlyList<string>? JobOutcomes(string job) => null;
 }
 
 /// <summary>One validation finding. <see cref="State"/> names the state it is about (null: the definition as a whole, or
@@ -71,7 +74,7 @@ public static class WorkflowValidator
             else if (outs.Count == 0) Add($"'{s.Key}' has no way out: make it Final, or add a transition from it");
             else if (finals.Count > 0 && !finishers.Contains(s.Key) && !intoDeadEnd.Contains(s.Key))
                 Add($"'{s.Key}' can never finish: its paths loop without reaching a Final state");
-            if (s.Kind is StateKind.Decision or StateKind.Wait && outs.Any(t => t.To == s.Key))
+            if (s.Kind is StateKind.Decision or StateKind.Wait or StateKind.Background && outs.Any(t => t.To == s.Key))
                 Add($"'{s.Key}' cannot transition to itself");
             switch (s.Kind)
             {
@@ -100,6 +103,19 @@ public static class WorkflowValidator
                     foreach (var t in outs.Take(outs.Count - 1).Where(t => t.Criteria == null))
                         Add($"decision '{s.Key}' branch '{t.Trigger}' needs criteria");
                     break;
+                case StateKind.Background:
+                    if (s.Effects.Where(e => e.Kind == EffectKind.StartJob).ToList() is not [var job])
+                        Add($"background '{s.Key}' needs exactly one Start job effect");
+                    else if (env.JobOutcomes(job.Target) is { } outcomes)
+                    {
+                        foreach (var o in outcomes.Where(o => outs.All(t => t.Trigger != o)))
+                            Add($"background '{s.Key}' has no exit for the outcome '{o}' of '{job.Target}' ({string.Join(", ", outcomes)})");
+                        foreach (var t in outs.Where(t => !outcomes.Contains(t.Trigger)))
+                            Add($"background '{s.Key}' exit '{t.Trigger}' is not an outcome of '{job.Target}' ({string.Join(", ", outcomes)})");
+                    }
+                    foreach (var t in outs.Where(t => t.Criteria != null || t.RequiredRole != null))
+                        Add($"background '{s.Key}' exit '{t.Trigger}' cannot have criteria or a role: put a Decision state after it");
+                    break;
             }
             foreach (var e in s.Effects)
             {
@@ -111,6 +127,10 @@ public static class WorkflowValidator
                 else if (e.Kind == EffectKind.Notify && !env.RoleExists(e.Target)) Add($"role '{e.Target}' does not exist");
                 else if (e.Kind == EffectKind.RunRules && def.RuleSet(e.Target) == null)
                     Add($"effect on '{s.Key}': rule set '{e.Target}' does not exist");
+                // The likely mistake is a forgotten Kind: the outcome would show as a button and the real one be ignored.
+                else if (e.Kind == EffectKind.StartJob && s.Kind != StateKind.Background && env.JobOutcomes(e.Target) is { } outcomes)
+                    foreach (var t in outs.Where(t => outcomes.Contains(t.Trigger)))
+                        Add($"'{s.Key}' has an exit '{t.Trigger}', an outcome of its job '{e.Target}': set the Kind to Background to wait for the job, or rename the exit");
                 if (env.CheckEffect(e) is { } err) Add($"effect on '{s.Key}': {err}");
             }
             foreach (var m in s.LockedMembers)
@@ -122,7 +142,9 @@ public static class WorkflowValidator
             if (t.Criteria != null && env.CheckCriteria(t.Criteria) is { } err) errs.Add(new($"criteria on '{t.Trigger}': {err}", t.From));
         }
         // Spans several states; one nullable State cannot mark them all, so it stays definition-level.
-        if (DecisionLoop(def) is { } loop) errs.Add(new($"decisions {string.Join(" → ", loop.Select(k => $"'{k}'"))} form a loop"));
+        if (Loop(def, StateKind.Decision) is { } loop) errs.Add(new($"decisions {Path(loop)} form a loop"));
+        else if (Loop(def, StateKind.Decision, StateKind.Background) is { } work)
+            errs.Add(new($"{Path(work)} form a loop that repeats its background work without a pause: put a Wait, Task or Manual state in it"));
         return errs;
     }
 
@@ -169,20 +191,23 @@ public static class WorkflowValidator
         return seen;
     }
 
-    static List<string>? DecisionLoop(WorkflowDef def)
+    static string Path(List<string> loop) => string.Join(" → ", loop.Select(k => $"'{k}'"));
+
+    /// <summary>A loop of states of only these <paramref name="kinds"/>, or null.</summary>
+    static List<string>? Loop(WorkflowDef def, params StateKind[] kinds)
     {
-        var decisions = def.States.Where(s => s.Kind == StateKind.Decision).Select(s => s.Key).ToHashSet();
+        var members = def.States.Where(s => kinds.Contains(s.Kind)).Select(s => s.Key).ToHashSet();
         var done = new HashSet<string>();
         List<string>? Dfs(string k, List<string> path)
         {
             if (path.Contains(k)) return path[path.IndexOf(k)..];
             if (!done.Add(k)) return null;
             path.Add(k);
-            foreach (var t in def.From(k).Where(t => decisions.Contains(t.To)))
+            foreach (var t in def.From(k).Where(t => members.Contains(t.To)))
                 if (Dfs(t.To, path) is { } c) return c;
             path.RemoveAt(path.Count - 1);
             return null;
         }
-        return decisions.Select(d => Dfs(d, [])).FirstOrDefault(c => c != null);
+        return members.Select(d => Dfs(d, [])).FirstOrDefault(c => c != null);
     }
 }

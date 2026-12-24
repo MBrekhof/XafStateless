@@ -2,9 +2,21 @@
 
 ## In progress: a background step, then Send email (CARD-3680)
 
-Design approved by Martin on 2026-12-24 (every question: the proposal, a): `docs/plans/2026-12-23-card-3680-background-step-and-email-design.md`. Part 1 is the background step, part 2 Send email.
+Design approved by Martin on 2026-12-24 (every question: the proposal, a): `docs/plans/2026-12-23-card-3680-background-step-and-email-design.md`.
 Background: `docs/plans/2026-12-23-n8n-comparison.md`. Agreed order: background step with Send email, history per record,
 automatic starts. Importing files goes in a package of its own, not in this repository.
+
+- **Part 1, the background step, is built** (not released): state kind Background, effect Start job, `IWorkflowJob`,
+  `WorkflowJobRunner`, the Background work list with Try again. For hosts: `docs/integrating.md` step 12. Schema: table
+  `WorkflowJobRuns` and nullable `WorkflowInstances.JobRunId`; a database of an earlier build updated and kept its instances.
+- Tests: Engine 67, Module 556, `BackgroundWorkTests` and `CanvasTests` in the browser 6 of 6. The rest of the browser suite did
+  not run.
+- Also fixed: on the canvas the validation ran one edit behind after connecting or adding a step, so Publish could stay disabled.
+- Review: Gemini on the design and on the code (`docs/reviews/2026-12-23-CARD-3680/`); its fixes were not reviewed again.
+- **Next, part 2, Send email.** First prove that a user can be signed in from a background service without an HTTP request
+  (`SignInManager.SignIn`); the design names the fallback. Then `IWorkflowMail`, recipients, masking, outside fields, the state
+  Skipped (append it to `JobRunState`), two columns on the effects table, a mailer for the demo that logs.
+- Browser runs used the database `XafStatelessE2E3680`; `XafStatelessE2E3653` is upgraded to the new schema. Both are still on LocalDB.
 
 ## Earlier on 2026-12-23
 
@@ -23,7 +35,6 @@ automatic starts. Importing files goes in a package of its own, not in this repo
   `c821cfe`, DevExpress `[26.2.3,26.3)`. Same library code as the tested 0.7.0-dx262d (`01fd9b4`): BPGDemo `9d2d50f` 78 of 78
   workflow tests, BPG's gate 10 of 10 browser tests. A scratch restore from the feed resolves 0.7.0 and DevExpress 26.2.3.
   BPGDemo and BPG still replace the prerelease with 0.7.0.
-- The test database `XafStatelessE2E3653` is still on LocalDB.
 
 # Previous session — 2026-12-20
 

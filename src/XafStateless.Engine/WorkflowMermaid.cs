@@ -16,6 +16,7 @@ public static class WorkflowMermaid
         [StateKind.Wait] = "fill:#f3e5f5,stroke:#8e24aa,color:#3a0f45",
         [StateKind.Decision] = "fill:#fffde7,stroke:#c0a000,color:#3d3300",
         [StateKind.Final] = "fill:#e8f5e9,stroke:#43a047,color:#12361a",
+        [StateKind.Background] = "fill:#eceff1,stroke:#546e7a,color:#1c2a30",
     };
     const string ProblemStyle = "fill:#fde2e2,stroke:#c62828,stroke-width:3px,color:#7f0000";
     const string CurrentStyle = "stroke:#0d47a1,stroke-width:5px";
@@ -61,6 +62,7 @@ public static class WorkflowMermaid
         {
             if (s.Kind == StateKind.Task && !string.IsNullOrWhiteSpace(s.TaskRole)) lines.Add(Escape(s.TaskRole));
             if (s.Kind == StateKind.Wait && s.WaitMinutes is > 0) lines.Add($"{s.WaitMinutes} min");
+            lines.AddRange(s.Effects.Where(e => e.Kind == EffectKind.StartJob && !string.IsNullOrWhiteSpace(e.Target)).Select(e => $"job {Escape(e.Target)}"));
             if (s.LockedMembers.Count > 0) lines.Add($"locks {string.Join(", ", s.LockedMembers.Select(Escape))}");
             var ruleKeys = s.Effects.Where(e => e.Kind == EffectKind.RunRules && !string.IsNullOrWhiteSpace(e.Target)).Select(e => Escape(e.Target)).ToList();
             if (ruleKeys.Count > 0) lines.Add($"rules {string.Join(", ", ruleKeys)}");

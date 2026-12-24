@@ -36,6 +36,7 @@ public class DemoEFCoreDbContext : DbContext {
     public DbSet<WorkflowInstance> WorkflowInstances { get; set; }
     public DbSet<WorkflowTask> WorkflowTasks { get; set; }
     public DbSet<WorkflowNotification> WorkflowNotifications { get; set; }
+    public DbSet<WorkflowJobRun> WorkflowJobRuns { get; set; }
     public DbSet<PurchaseRequest> PurchaseRequests { get; set; }
 
     // The workflow guards run for every context, whoever builds it (XAF provider, updater, tests).

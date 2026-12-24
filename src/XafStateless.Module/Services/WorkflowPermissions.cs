@@ -24,15 +24,15 @@ public static class WorkflowPermissions
 
     static readonly Type[] DefinitionTypes = [typeof(WorkflowDefinition), typeof(WorkflowState), typeof(WorkflowTransition), typeof(WorkflowEffect),
         typeof(WorkflowRuleSet), typeof(WorkflowRuleParam), typeof(WorkflowRule)];
-    static readonly Type[] RuntimeTypes = [typeof(WorkflowInstance), typeof(WorkflowTask), typeof(WorkflowNotification)];
+    static readonly Type[] RuntimeTypes = [typeof(WorkflowInstance), typeof(WorkflowTask), typeof(WorkflowNotification), typeof(WorkflowJobRun)];
 
-    /// <summary>CRUD on the definition types; read on instances, tasks and notifications; the Workflow navigation group.
+    /// <summary>CRUD on the definition types; read on instances, tasks, notifications and background work; the Workflow navigation group.
     /// No role read: role names come from <see cref="WorkflowRoleCatalog"/>.</summary>
     public static void GrantDesigner(PermissionPolicyRole r)
     {
         foreach (var t in DefinitionTypes) Type(r, t, SecurityOperations.CRUDAccess);
         foreach (var t in RuntimeTypes) Type(r, t, SecurityOperations.Read);
-        foreach (var t in new[] { typeof(WorkflowDefinition), typeof(WorkflowTask), typeof(WorkflowNotification) })
+        foreach (var t in new[] { typeof(WorkflowDefinition), typeof(WorkflowTask), typeof(WorkflowNotification), typeof(WorkflowJobRun) })
             Navigation(r, NavigationGroup + ListView(t));
     }
 

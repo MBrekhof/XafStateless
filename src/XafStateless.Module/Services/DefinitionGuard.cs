@@ -15,7 +15,7 @@ namespace XafStateless.Module.Services;
 /// definition row. State changes happen only inside <see cref="AllowPublishing"/>, for the ids it names:
 /// Draft -> Published for <c>publish</c>, Published -> Retired for <c>retire</c>.
 /// Runtime-owned rows (instances' state, tasks, notification inserts) change only inside a <see cref="RuntimeScope"/> bound to the
-/// saving context: see <see cref="CheckInstances"/>, <see cref="CheckTasks"/>, <see cref="CheckNotifications"/>.
+/// saving context: see <see cref="CheckInstances"/>, <see cref="CheckTasks"/>, <see cref="CheckNotifications"/>, <see cref="CheckJobRuns"/>.
 /// "Persisted" is read from the database with raw SQL (<see cref="RawSql"/>: same connection and transaction, never
 /// rewritten by XAF security, one query per entity type per save), never from the change tracker's original values,
 /// which an attached entity can fake.
@@ -76,15 +76,16 @@ public sealed class DefinitionGuard : SaveChangesInterceptor
         ctx.ChangeTracker.DetectChanges();
         var instances = Changed<WorkflowInstance>(ctx);
         var (states, transitions, effects, definitions) = (Changed<WorkflowState>(ctx), Changed<WorkflowTransition>(ctx), Changed<WorkflowEffect>(ctx), Changed<WorkflowDefinition>(ctx));
-        var (tasks, notifications) = (Changed<WorkflowTask>(ctx), Changed<WorkflowNotification>(ctx));
+        var (tasks, notifications, jobRuns) = (Changed<WorkflowTask>(ctx), Changed<WorkflowNotification>(ctx), Changed<WorkflowJobRun>(ctx));
         var (ruleSets, ruleParams, rules) = (Changed<WorkflowRuleSet>(ctx), Changed<WorkflowRuleParam>(ctx), Changed<WorkflowRule>(ctx));
-        if (instances.Count + states.Count + transitions.Count + effects.Count + definitions.Count + tasks.Count + notifications.Count
+        if (instances.Count + states.Count + transitions.Count + effects.Count + definitions.Count + tasks.Count + notifications.Count + jobRuns.Count
             + ruleSets.Count + ruleParams.Count + rules.Count == 0) return;
 
         var runtime = RuntimeScope.Allows(ctx);   // the scope counts only for the context it was opened for
         CheckInstances(ctx, instances, runtime);
         CheckTasks(ctx, tasks, runtime);
         CheckNotifications(ctx, notifications, runtime);
+        CheckJobRuns(ctx, jobRuns, runtime);
 
         // Persisted parents, one query per type. An effect's owner goes through its state, so effects are read first.
         var effectParents = PersistedParents<WorkflowEffect>(ctx, Existing(effects), nameof(WorkflowEffect.State));
@@ -189,14 +190,15 @@ public sealed class DefinitionGuard : SaveChangesInterceptor
     const string InstanceDeleted = "instances are deleted by the workflow runtime only.";
 
     static readonly string[] InstanceStateColumns =
-        [nameof(WorkflowInstance.StateKey), nameof(WorkflowInstance.StateCaption), nameof(WorkflowInstance.EnteredUtc), nameof(WorkflowInstance.DueUtc)];
+        [nameof(WorkflowInstance.StateKey), nameof(WorkflowInstance.StateCaption), nameof(WorkflowInstance.EnteredUtc), nameof(WorkflowInstance.DueUtc),
+            nameof(WorkflowInstance.JobRunId)];
 
     /// <summary>The requester, fixed from insert on, even when it was null and even inside the runtime scope (XSM-014).</summary>
     static readonly string[] InstanceRequesterColumns = [nameof(WorkflowInstance.StartedById), nameof(WorkflowInstance.StartedBy)];
 
     /// <summary>Instances are created and deleted (hard, or soft through GCRecord) by the runtime only (inside its scope): a deleted
     /// instance would drop its subject's state locks. Definition, SubjectType and SubjectId are fixed once set; StateKey,
-    /// StateCaption, EnteredUtc and DueUtc change only inside the runtime scope, for every role, Administrators too.
+    /// StateCaption, EnteredUtc, DueUtc and JobRunId change only inside the runtime scope, for every role, Administrators too.
     /// Judged against the database rows (one query).</summary>
     static void CheckInstances(DbContext ctx, List<EntityEntry<WorkflowInstance>> instances, bool runtime)
     {
@@ -256,6 +258,21 @@ public sealed class DefinitionGuard : SaveChangesInterceptor
                 if (Written(fixedColumns[i]) && !Same(Now(fixedColumns[i]), row[1 + i]))
                     throw new UserFriendlyException("Workflow notification: its recipient and text are fixed once written; only delivery (State, Attempts, LastError) may change.");
         }
+    }
+
+    static UserFriendlyException RefuseJobRun(string message) => new($"Background work: {message}");
+
+    /// <summary>Background work is written by the runtime only (inside its scope). Anybody with the permission may delete a row the
+    /// runner is done with (DueUtc empty in the database), not one that has to run or that a workflow waits for.</summary>
+    static void CheckJobRuns(DbContext ctx, List<EntityEntry<WorkflowJobRun>> runs, bool runtime)
+    {
+        if (runtime || runs.Count == 0) return;
+        bool Deletion(EntityEntry<WorkflowJobRun> e) => e.State == EntityState.Deleted || e.Property(GCRecord) is { IsModified: true, CurrentValue: int gc } && gc != 0;
+        if (runs.Any(e => !Deletion(e) && (e.State == EntityState.Added || e.Properties.Any(p => p.IsModified && p.Metadata.Name != LockField)
+                                           || e.Reference(nameof(WorkflowJobRun.Instance)).IsModified)))
+            throw RefuseJobRun("it is written by the workflow runtime only.");
+        if (RawSql.Rows<WorkflowJobRun>(ctx, Id, runs.Where(Deletion).Select(e => e.Entity.ID), nameof(WorkflowJobRun.DueUtc)).Any(r => r[0] != null))
+            throw RefuseJobRun("it cannot be deleted before it has ended and its workflow has continued.");
     }
 
     static UserFriendlyException RefuseTask(string message) => new($"Workflow task: {message}");

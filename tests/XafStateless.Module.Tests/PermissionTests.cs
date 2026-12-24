@@ -1,9 +1,11 @@
 using DevExpress.Data.Filtering;
 using DevExpress.EntityFrameworkCore.Security;
 using DevExpress.ExpressApp;
+using DevExpress.ExpressApp.EFCore;
 using DevExpress.ExpressApp.EFCore.DataLocking;
 using DevExpress.ExpressApp.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using DevExpress.Persistent.Base;
 using DevExpress.Persistent.BaseImpl.EF.PermissionPolicy;
 using XafStateless.Demo.Module.BusinessObjects;
@@ -416,6 +418,53 @@ public class PermissionTests : IClassFixture<TestDb>
         Assert.True(r.Ok, string.Join("; ", r.Messages));
         using var check = db.NewObjectSpace();
         Assert.Equal(DefinitionState.Published, check.FirstOrDefault<WorkflowDefinition>(x => x.Name == name)!.State);
+    }
+
+    sealed class FailingJob : IWorkflowJob
+    {
+        public string Name => "fail";
+        public Task<WorkflowJobResult> RunAsync(WorkflowJobContext context, CancellationToken cancellation) => Task.FromResult(new WorkflowJobResult(EffectDef.JobFailed, "no file"));
+    }
+
+    /// <summary>CARD-3680: designers read the Background work list, participants do not; Try again needs Write.</summary>
+    [Fact] public void Background_work_is_read_by_designers_and_tried_again_with_write_access()
+    {
+        var (jobs, store) = (new WorkflowJobCatalog([new FailingJob()]), new DefinitionStore());
+        using var none = new ServiceCollection().BuildServiceProvider();
+        var runner = new WorkflowJobRunner(rt, jobs, store, none.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+        var name = $"job-{Guid.NewGuid():N}";
+        Guid subject, row;
+        using (var os = db.NewObjectSpace())
+        {
+            var d = DefinitionMapper.ToDraft(os, new(name, 1, "a", [new("a", "A", StateKind.Manual, OnEntry: [new(EffectKind.StartJob, "fail", "")]), new("z", "Z", StateKind.Final)],
+                [new("a", "Go", "z")]), typeof(PurchaseRequest).FullName!);
+            os.CommitChanges();
+            Assert.True(new DefinitionService(store, null, jobs).Publish(os, d, "tester", Roles()).Ok);
+            var pr = os.CreateObject<PurchaseRequest>();
+            os.CommitChanges();
+            subject = pr.ID;
+        }
+        Ok(rt.Start(db.Caller("alice"), typeof(PurchaseRequest), subject, name));
+        using (var os = db.NewObjectSpace())
+        using (RuntimeScope.Open(((EFCoreObjectSpace)os).DbContext))
+        {
+            var run = os.GetObjectsQuery<WorkflowJobRun>().Single(r => r.Instance!.SubjectId == subject);
+            (run.State, run.DueUtc) = (JobRunState.Failed, null);
+            os.CommitChanges();
+            row = run.ID;
+        }
+
+        RunResult TryAgain(string user)
+        {
+            using var os = LogOn(user, out var security).CreateObjectSpace();
+            return runner.TryAgain(new WorkflowCaller(user, _ => false, os, db.NewObjectSpace, security, (Guid)security.UserId), row);
+        }
+        using (var os = LogOn(Approver).CreateObjectSpace()) Assert.Empty(os.GetObjectsQuery<WorkflowJobRun>().ToList());
+        using (var os = LogOn(Designer).CreateObjectSpace()) Assert.NotNull(os.GetObjectByKey<WorkflowJobRun>(row));
+        Assert.Contains("requires write access", TryAgain(Approver).Message);
+        Assert.Contains("requires write access", TryAgain(Designer).Message);
+        Ok(TryAgain(Admin));
+        using (var os = db.NewObjectSpace()) Assert.Equal(JobRunState.Pending, os.GetObjectByKey<WorkflowJobRun>(row).State);
     }
 
     [Fact] public void Approver_reads_only_own_role_tasks_and_notifications()

@@ -29,7 +29,7 @@ public sealed record WorkflowCaller(string Name, Func<string, bool> InRole, IObj
 /// lost race) a fresh command object space, a reload by id, link and authorization checks against the persisted rows, the
 /// machine run inside a <see cref="RuntimeScope"/>, a Touch of every row the command stands on, and ONE CommitChanges.
 /// Entry points split by who may cause them: Fire leaves Manual states, Decide leaves Task states, RunDueTimers leaves Wait
-/// states, Decision states leave automatically.
+/// states, LeaveBackground (called by <see cref="WorkflowJobRunner"/>) leaves Background states, Decision states leave automatically.
 /// </summary>
 /// <param name="log">Where <see cref="RunDueTimers"/> reports a refused timer (DI supplies it in any host with logging; null: not reported).</param>
 public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, WorkflowActionCatalog? actions = null,
@@ -111,6 +111,7 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
                 case StateKind.Manual: break;
                 case StateKind.Task: return $"'{trigger}' can only be decided through its task";
                 case StateKind.Wait: return $"'{state.Key}' leaves by its timer";
+                case StateKind.Background: return $"'{state.Key}' leaves when its background work ends";
                 default: return NotPossible(trigger, state.Key);
             }
             var permitted = Machine(x).Available().Where(t => t.Trigger == trigger).ToList();
@@ -176,6 +177,25 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
     }
 
     const string NotDue = "not due";
+    internal const string NotWaiting = "the workflow does not wait for this work";
+
+    /// <summary>Leaves a Background state by the saved outcome of the work it waits for (CARD-3680), as caller "system"; the same save
+    /// marks the work's row as handled. <see cref="NotWaiting"/> when the workflow waits for something else by now.</summary>
+    internal RunResult LeaveBackground(Func<IObjectSpace> newCommandSpace, Guid runId)
+    {
+        Guid? instance;
+        using (var os = newCommandSpace())
+            instance = os.GetObjectsQuery<WorkflowJobRun>().Where(r => r.ID == runId && r.Instance != null).Select(r => (Guid?)r.Instance!.ID).FirstOrDefault();
+        if (instance is not { } id) return new(false, NotWaiting, []);
+        return Run(WorkflowCaller.System(newCommandSpace), By.Instance, null, id, write: false, x =>
+        {
+            if (x.Instance!.JobRunId != runId || x.Os.GetObjectByKey<WorkflowJobRun>(runId) is not { State: not JobRunState.Pending, Outcome: { } outcome } run)
+                return NotWaiting;
+            run.DueUtc = null;
+            x.Steps = Machine(x).Fire(outcome);
+            return null;
+        }, _ => "background work ended");
+    }
 
     static string NotPossible(string trigger, string state) => $"'{trigger}' is not possible from '{state}'";
 
@@ -260,7 +280,7 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
         var (instance, state, now) = (x.Instance!, x.Def!.State(key), Now);
         foreach (var open in x.Os.GetObjectsQuery<WorkflowTask>().Where(t => t.Instance!.ID == instance.ID && t.State == TaskState.Open).ToList())
             if (open.State == TaskState.Open) open.State = TaskState.Superseded;   // the query filters on the database value; the tracked one may be Decided
-        (instance.StateKey, instance.StateCaption, instance.EnteredUtc, instance.DueUtc) = (key, state.Caption, now, null);
+        (instance.StateKey, instance.StateCaption, instance.EnteredUtc, instance.DueUtc, instance.JobRunId) = (key, state.Caption, now, null, null);
 
         foreach (var effect in state.Effects)
             switch (effect.Kind)
@@ -321,6 +341,14 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
                                  ?? throw new InvalidOperationException($"workflow action '{effect.Target}' is not registered in this application");
                     action.Run(new WorkflowActionContext(x.Os, x.Subject, WorkflowNotifications.Fill(x.Os, x.Type, x.Subject, effect.Value ?? "")));   // no argument is ""
                     break;
+                case EffectKind.StartJob:
+                    // Only the row: WorkflowJobRunner runs the job once this command is committed. It also fails one no longer registered.
+                    var run = x.Os.CreateObject<WorkflowJobRun>();
+                    (run.Instance, run.StateKey, run.Subject, run.Job, run.Argument) = (instance, key, Display(x), effect.Target, effect.Value ?? "");
+                    (run.State, run.CreatedUtc, run.DueUtc, run.WorkflowWaits) = (JobRunState.Pending, now, now, state.Kind == StateKind.Background);
+                    x.Scope!.Context.Entry(run).Property(WorkflowJobRunner.ArgumentColumn).CurrentValue = WorkflowNotifications.Fill(x.Os, x.Type, x.Subject, run.Argument);
+                    if (run.WorkflowWaits) instance.JobRunId = run.ID;
+                    break;
                 case EffectKind.RunRules:
                     var ruleSet = x.Def!.RuleSet(effect.Target)
                                   ?? throw new InvalidOperationException($"rule set '{effect.Target}' does not exist in workflow '{x.Def.Name}'");
@@ -353,13 +381,16 @@ public sealed class WorkflowRuntime(DefinitionStore store, TimeProvider clock, W
                         ?? throw new UserFriendlyException($"task '{key}' is assigned to '{assignee}', which is empty or an inactive user: set it first");
                     task.Role = "";
                 }
-                task.Subject = Convert.ToString(x.Type.DefaultMember?.GetValue(x.Subject), CultureInfo.InvariantCulture) ?? x.Subject.ToString() ?? "";
+                task.Subject = Display(x);
                 break;
             case StateKind.Wait:
                 instance.DueUtc = now.AddMinutes(state.WaitMinutes ?? 0);
                 break;
         }
     }
+
+    /// <summary>The subject's display text, for the rows people see in a list.</summary>
+    static string Display(Cmd x) => Convert.ToString(x.Type.DefaultMember?.GetValue(x.Subject), CultureInfo.InvariantCulture) ?? x.Subject.ToString() ?? "";
 
     /// <summary>The active user a user member of the command space's subject holds now, by key and name; null when it is empty
     /// or the user is inactive. A member that is not a user member (validation refuses that) throws.</summary>

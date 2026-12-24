@@ -36,6 +36,11 @@ public static class ModelBuilderExtensions
         });
         // A notification's values at notify time (CARD-2788): a shadow property, so it never becomes an XAF member.
         mb.Entity<WorkflowNotification>(b => b.Property<string?>(WorkflowNotifications.SnapshotColumn));
+        mb.Entity<WorkflowJobRun>(b =>
+        {
+            b.Property<string?>(WorkflowJobRunner.ArgumentColumn);   // a shadow property for the same reason (CARD-3680)
+            b.HasIndex(r => r.DueUtc);
+        });
         return mb;
     }
 }

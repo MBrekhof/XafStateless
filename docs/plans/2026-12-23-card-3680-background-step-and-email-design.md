@@ -1,6 +1,7 @@
 # CARD-3680: background step and Send email
 
-Status: approved by Martin on 2026-12-24, all four questions answered with the proposal (a). Reviewed once by Gemini and revised
+Status: approved by Martin on 2026-12-24, all four questions answered with the proposal (a). Part 1, the background step, is built;
+Send email is not. Reviewed once by Gemini and revised
 after it; the revision was not reviewed again (`docs/reviews/2026-12-23-CARD-3680/`).
 
 ## What it adds
@@ -119,7 +120,7 @@ Notify stays as it is. Hosts that already mail their notifications keep doing so
 ## How it runs
 
 One new table, `WorkflowJobRun`, one row per job or per mail: instance, state key, job name, argument or mail as written (with
-its placeholders unfilled), recipient, state (Pending, Done, Failed, Skipped), attempts, `DueUtc`, outcome, message, created and
+its placeholders unfilled), recipient, state (Pending, Done, Failed, Skipped), attempts, `DueUtc`, outcome, message, whether the workflow waits for it, created and
 finished. Filled values and a customer's address go in a shadow column, as with the notification snapshot.
 
 One new column on the instance, `JobRunId`: the row the instance is waiting for. Entering a Background state sets it, entering
@@ -133,9 +134,9 @@ any state clears it first. So a row from an earlier visit never counts.
    runners pick the same row, the optimistic lock lets one win; the other takes the next row. A row that has used all its
    attempts is not run again but goes to step 4 as Failed.
 3. **Run**, outside any transaction, cancelled at the time limit.
-4. **Record the result**, only if the row is still Pending and on the same attempt; a later result is ignored and logged. An
+4. **Record the result**, only if the row is still Pending and taken by this attempt; a later result is ignored and logged. An
    exception makes the row due again after 1, 5, 30 or 120 minutes, or Failed after the last attempt. A finished row that an
-   instance waits for stays due; any other finished row gets an empty `DueUtc`. Losing a race here repeats only the save, never
+   instance waits for falls due again after a minute, in case step 5 is not reached; any other finished row gets an empty `DueUtc`. Losing a race here repeats only the save, never
    the work.
 5. **Continue the workflow**, right after step 4, as a separate command by "system": only if the instance's `JobRunId` is
    this row. The same save empties the row's `DueUtc`. If the command is refused (the next task has no user, for example), the
@@ -144,7 +145,8 @@ any state clears it first. So a row from an earlier visit never counts.
 
 Details:
 
-- A crash during step 3 leaves the row Pending until its `DueUtc` passes.
+- A crash during step 3 leaves the row Pending until its `DueUtc` passes. A host that stops in an orderly way gives the attempt
+  back and makes the row due at once.
 - The job returns `Failed` itself when trying again is pointless.
 - An outcome without an exit (the job changed after publish) or a job that is no longer registered ends as `Failed`, with the
   reason in the message. The workflow does not get stuck on it.

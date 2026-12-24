@@ -17,9 +17,9 @@ public static class DefinitionEdit
         KeepPositions(os, d);
         var keys = States(os, d).Select(s => s.Key).ToHashSet();
         var state = os.CreateObject<WorkflowState>();
+        d.States.Add(state);   // before its values: the view validates on each change
         (state.Key, state.Caption, state.Kind) = (Unique("state", keys, "-"), "New state", StateKind.Manual);
         (state.CanvasX, state.CanvasY) = (Clamp(x), Clamp(y));
-        d.States.Add(state);
         if (string.IsNullOrEmpty(d.InitialStateKey)) d.InitialStateKey = state.Key;
         return state;
     }
@@ -31,15 +31,19 @@ public static class DefinitionEdit
         (state.CanvasX, state.CanvasY) = (Clamp(x), Clamp(y));
     }
 
-    /// <summary>A transition with an action name that is free on <paramref name="from"/> (a duplicate is a validation error), ranked last.</summary>
-    public static WorkflowTransition Connect(IObjectSpace os, WorkflowDefinition d, WorkflowState from, WorkflowState to)
+    /// <summary>A transition with an action name that is free on <paramref name="from"/> (a duplicate is a validation error), ranked last.
+    /// From a Background state: the first outcome of its job that has no exit yet.</summary>
+    public static WorkflowTransition Connect(IObjectSpace os, WorkflowDefinition d, WorkflowState from, WorkflowState to, WorkflowJobCatalog? jobs = null)
     {
         RequireDraft(d);
         var siblings = Transitions(os, d).Where(t => t.FromKey == from.Key).ToList();
         var transition = os.CreateObject<WorkflowTransition>();
+        d.Transitions.Add(transition);   // before its values: the view validates on each change
         (transition.FromKey, transition.ToKey) = (from.Key, to.Key);
-        (transition.Trigger, transition.Order) = (Unique("Next", Triggers(siblings), " "), siblings.Count == 0 ? 0 : siblings.Max(t => t.Order) + 1);
-        d.Transitions.Add(transition);
+        var taken = Triggers(siblings);
+        var outcomes = from.Kind == StateKind.Background
+            ? jobs?.Outcomes(from.Effects.FirstOrDefault(e => e.Kind == EffectKind.StartJob && DefinitionMapper.Live(os, e))?.Target) : null;
+        (transition.Trigger, transition.Order) = (outcomes?.FirstOrDefault(o => !taken.Contains(o)) ?? Unique("Next", taken, " "), siblings.Count == 0 ? 0 : siblings.Max(t => t.Order) + 1);
         return transition;
     }
 

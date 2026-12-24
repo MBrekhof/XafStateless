@@ -10,8 +10,9 @@ using XafStateless.Engine;
 namespace XafStateless.Module.Services;
 
 /// <summary>The validator's view of XAF: role names (from <see cref="WorkflowRoleCatalog"/>), the subject's type info and the
-/// host's action names (from <see cref="WorkflowActionCatalog"/>).</summary>
-public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNames, ITypeInfo target, IReadOnlyList<string>? actionNames = null) : IWorkflowEnvironment
+/// host's action names (from <see cref="WorkflowActionCatalog"/>) and jobs.</summary>
+public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNames, ITypeInfo target, IReadOnlyList<string>? actionNames = null,
+    WorkflowJobCatalog? jobs = null) : IWorkflowEnvironment
 {
     public bool RoleExists(string role) => roleNames.Contains(role);
 
@@ -40,6 +41,8 @@ public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNam
             return (actionNames ?? []).Contains(effect.Target)
                 ? BadPlaceholder(effect.Value ?? "")
                 : $"action '{effect.Target}' is not registered in this application";
+        if (effect.Kind == EffectKind.StartJob)
+            return JobOutcomes(effect.Target) != null ? BadPlaceholder(effect.Value ?? "") : $"job '{effect.Target}' is not registered in this application";
         if (effect.Value is null)   // a nulled column; the record's type says non-null, the database does not
             return effect.Kind == EffectKind.SetField ? $"'{effect.Target}' needs a value" : "a notification needs a text";
         switch (effect.Kind)
@@ -161,6 +164,8 @@ public sealed partial class XafWorkflowEnvironment(IReadOnlyList<string> roleNam
 
     public string? CheckUserMember(string member) =>
         WorkflowMembers.Users(target).Any(m => m.Name == member) ? null : $"'{member}' is not a reference of {target.Name} to the application's users";
+
+    public IReadOnlyList<string>? JobOutcomes(string job) => jobs?.Outcomes(job);
 
     public string? CheckRuleSet(RuleSetDef ruleSet) =>
         RuleSetEvaluator.Validate(ruleSet, target.Type, m => WorkflowMembers.Supported(target).FirstOrDefault(x => x.Name == m)?.MemberType);
