@@ -1,4 +1,12 @@
-# Session handoff — 2026-12-23
+# Session handoff — 2026-12-24
+
+## In progress: a background step, then Send email (CARD-3680)
+
+Design approved by Martin on 2026-12-24 (every question: the proposal, a): `docs/plans/2026-12-23-card-3680-background-step-and-email-design.md`. Part 1 is the background step, part 2 Send email.
+Background: `docs/plans/2026-12-23-n8n-comparison.md`. Agreed order: background step with Send email, history per record,
+automatic starts. Importing files goes in a package of its own, not in this repository.
+
+## Earlier on 2026-12-23
 
 - **Permission checks (CARD-3673 `8b02192`, CARD-3681 `4644917`):** `PermissionJudge` lets the database judge a permission's
   criteria, for what a mail may show and for the write check of Start, Fire, Available and the Start button. A host's own check
